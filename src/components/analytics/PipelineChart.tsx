@@ -13,6 +13,7 @@ interface PipelineChartProps {
 function getStageColors(status: LeadStatus, active: boolean) {
   switch (status) {
     case "Interested":
+    case "Needs Handoff":
       return {
         bar: "bg-[var(--accent-lime)]",
         text: active ? "text-[var(--accent-ink)]" : "text-[var(--text-primary)]",
@@ -31,6 +32,7 @@ function getStageColors(status: LeadStatus, active: boolean) {
           ? "text-[var(--text-primary)]"
           : "text-[var(--text-secondary)]",
       };
+    case "Not on WhatsApp":
     case "Not Interested":
       return {
         bar: "bg-[var(--status-error)]",
@@ -93,13 +95,13 @@ export function PipelineChart({
       {isEmpty ? (
         <div className="space-y-3">
           <div className="h-3 w-full rounded-full bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)]" />
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {analytics.stages.map((stage) => (
               <div
                 key={stage.status}
                 className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] text-xs text-[var(--text-faint)]"
               >
-                <span>{stage.status}</span>
+                <span className="truncate">{stage.status}</span>
                 <span className="tabular-nums">0</span>
               </div>
             ))}
@@ -139,7 +141,7 @@ export function PipelineChart({
             })}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {analytics.stages.map((stage) => {
               const isSelected = statusFilter === stage.status;
               const colors = getStageColors(stage.status, isSelected);

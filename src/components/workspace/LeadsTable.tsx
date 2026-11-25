@@ -33,9 +33,11 @@ function getStatusTone(
 ): "neutral" | "lime" | "warning" | "error" {
   switch (status) {
     case "Interested":
+    case "Needs Handoff":
       return "lime";
     case "Follow Up":
       return "warning";
+    case "Not on WhatsApp":
     case "Not Interested":
       return "error";
     default:

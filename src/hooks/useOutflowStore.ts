@@ -5,11 +5,13 @@ import {
   type ContactFilter,
   type DerivedAnalytics,
   type LeadStatus,
+  type OutreachCampaign,
   type TabData,
 } from "../types/outflow";
 import { extractBusinesses, isGoogleOrMapsUrl } from "../utils/parser";
 
 const STORAGE_KEY = "business-tabs";
+const CAMPAIGNS_STORAGE_KEY = "outflow-campaigns";
 
 export interface IncomingExtensionLead {
   name?: string;
@@ -17,6 +19,18 @@ export interface IncomingExtensionLead {
   email?: string;
   sourceLink?: string;
   website?: string;
+}
+
+export interface ExtensionOutreachUpdate {
+  leadId?: string;
+  name?: string;
+  number?: string;
+  status: LeadStatus | string;
+  campaignId?: string;
+  outreachStep?: number;
+  lastOutreachAt?: string;
+  lastReplySnippet?: string;
+  outreachError?: string;
 }
 
 function loadInitialTabs(): TabData[] {
@@ -40,9 +54,45 @@ function loadInitialTabs(): TabData[] {
   return [{ id: crypto.randomUUID(), name: "General", businesses: [] }];
 }
 
+function loadInitialCampaigns(): OutreachCampaign[] {
+  try {
+    const saved = localStorage.getItem(CAMPAIGNS_STORAGE_KEY);
+    if (saved) {
+      const parsed: OutreachCampaign[] = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.error("Failed to read stored campaigns", err);
+  }
+  return [];
+}
+
+function broadcastTabsToExtension(tabs: TabData[]) {
+  try {
+    window.postMessage({ type: "OUTFLOW_SYNC_TABS_TO_EXT", tabs }, "*");
+  } catch {
+    // Ignore window postMessage errors
+  }
+}
+
+function broadcastCampaignsToExtension(campaigns: OutreachCampaign[]) {
+  try {
+    window.postMessage(
+      { type: "OUTFLOW_SYNC_CAMPAIGNS_TO_EXT", campaigns },
+      "*"
+    );
+  } catch {
+    // Ignore window postMessage errors
+  }
+}
+
 export function useOutflowStore() {
   const [tabs, setTabs] = useState<TabData[]>(loadInitialTabs);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0]?.id || "");
+  const [campaigns, setCampaigns] =
+    useState<OutreachCampaign[]>(loadInitialCampaigns);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "All">("All");
@@ -51,10 +101,12 @@ export function useOutflowStore() {
 
   const [storageError, setStorageError] = useState<string | null>(null);
   const [extensionNotice, setExtensionNotice] = useState<string | null>(null);
+  const [extensionConnected, setExtensionConnected] = useState(false);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tabs));
+      broadcastTabsToExtension(tabs);
       setStorageError(null);
     } catch {
       setStorageError(
@@ -64,10 +116,36 @@ export function useOutflowStore() {
   }, [tabs]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(CAMPAIGNS_STORAGE_KEY, JSON.stringify(campaigns));
+      broadcastCampaignsToExtension(campaigns);
+      setStorageError(null);
+    } catch {
+      setStorageError(
+        "Browser storage limit reached. Export your campaigns to keep a backup."
+      );
+    }
+  }, [campaigns]);
+
+  useEffect(() => {
     if (!tabs.find((t) => t.id === activeTabId) && tabs.length > 0) {
       setActiveTabId(tabs[0].id);
     }
   }, [tabs, activeTabId]);
+
+  // Ping extension bridge on mount so bidirectional campaign sync starts cleanly
+  useEffect(() => {
+    const onPong = (event: MessageEvent) => {
+      if (event.data?.type === "OUTFLOW_EXTENSION_READY") {
+        setExtensionConnected(true);
+        broadcastTabsToExtension(tabs);
+        broadcastCampaignsToExtension(campaigns);
+      }
+    };
+    window.addEventListener("message", onPong);
+    window.postMessage({ type: "OUTFLOW_PING_EXTENSION" }, "*");
+    return () => window.removeEventListener("message", onPong);
+  }, [tabs, campaigns]);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || tabs[0],
@@ -83,11 +161,13 @@ export function useOutflowStore() {
         b.website && b.website.trim() !== "" && !isGoogleOrMapsUrl(b.website)
     ).length;
     const withEmail = list.filter((b) => b.email && b.email.trim() !== "").length;
+    const needsHandoff = list.filter((b) => b.status === "Needs Handoff").length;
     const activePipeline = list.filter(
       (b) =>
         b.status === "Contacted" ||
         b.status === "Follow Up" ||
-        b.status === "Interested"
+        b.status === "Interested" ||
+        b.status === "Needs Handoff"
     ).length;
 
     const stages = LEAD_STATUSES.map((status) => {
@@ -107,8 +187,14 @@ export function useOutflowStore() {
       websiteRate: total > 0 ? Math.round((withWebsite / total) * 100) : 0,
       withEmail,
       activePipeline,
+      needsHandoff,
       stages,
     };
+  }, [activeTab]);
+
+  const handoffLeads = useMemo(() => {
+    const list = activeTab?.businesses || [];
+    return list.filter((b) => b.status === "Needs Handoff");
   }, [activeTab]);
 
   const filteredBusinesses = useMemo(() => {
@@ -248,6 +334,49 @@ export function useOutflowStore() {
     [activeTabId]
   );
 
+  const applyExtensionOutreachUpdates = useCallback(
+    (updates: ExtensionOutreachUpdate[]) => {
+      if (!Array.isArray(updates) || updates.length === 0) return;
+
+      const normalizeDigits = (val?: string) => (val || "").replace(/\D/g, "");
+
+      setTabs((prev) =>
+        prev.map((tab) => ({
+          ...tab,
+          businesses: tab.businesses.map((lead) => {
+            const leadDigits = normalizeDigits(lead.number);
+            const match = updates.find((u) => {
+              if (u.leadId && u.leadId === lead.id) return true;
+              const uDigits = normalizeDigits(u.number);
+              if (
+                leadDigits &&
+                uDigits &&
+                (leadDigits === uDigits ||
+                  leadDigits.endsWith(uDigits.slice(-10)) ||
+                  uDigits.endsWith(leadDigits.slice(-10)))
+              ) {
+                return true;
+              }
+              return false;
+            });
+
+            if (!match) return lead;
+            return {
+              ...lead,
+              status: match.status || lead.status,
+              campaignId: match.campaignId ?? lead.campaignId,
+              outreachStep: match.outreachStep ?? lead.outreachStep,
+              lastOutreachAt: match.lastOutreachAt ?? lead.lastOutreachAt,
+              lastReplySnippet: match.lastReplySnippet ?? lead.lastReplySnippet,
+              outreachError: match.outreachError ?? lead.outreachError,
+            };
+          }),
+        }))
+      );
+    },
+    []
+  );
+
   const addManualLead = useCallback(
     (leadInput: Omit<Business, "id">) => {
       const cleanWebsite =
@@ -308,6 +437,89 @@ export function useOutflowStore() {
     [activeTabId]
   );
 
+  const saveCampaign = useCallback((campaign: OutreachCampaign) => {
+    const stamped: OutreachCampaign = {
+      ...campaign,
+      updatedAt: new Date().toISOString(),
+    };
+    setCampaigns((prev) => {
+      const exists = prev.some((c) => c.id === stamped.id);
+      const next = exists
+        ? prev.map((c) => (c.id === stamped.id ? stamped : c))
+        : [stamped, ...prev];
+      broadcastCampaignsToExtension(next);
+      return next;
+    });
+  }, []);
+
+  const deleteCampaign = useCallback((id: string) => {
+    setCampaigns((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      broadcastCampaignsToExtension(next);
+      return next;
+    });
+  }, []);
+
+  const mergeCampaignsFromExtension = useCallback(
+    (incoming: OutreachCampaign[]) => {
+      if (!Array.isArray(incoming) || incoming.length === 0) return;
+      setCampaigns((prev) => {
+        const byId = new Map(prev.map((c) => [c.id, c]));
+        for (const inc of incoming) {
+          if (!inc?.id || !inc?.name) continue;
+          const local = byId.get(inc.id);
+          if (
+            !local ||
+            new Date(inc.updatedAt || 0).getTime() >=
+              new Date(local.updatedAt || 0).getTime()
+          ) {
+            byId.set(inc.id, inc);
+          }
+        }
+        return Array.from(byId.values());
+      });
+    },
+    []
+  );
+
+  const syncCampaignsWithExtension = useCallback(() => {
+    broadcastCampaignsToExtension(campaigns);
+    setExtensionNotice(
+      extensionConnected
+        ? `Synced ${campaigns.length} campaign(s) to the Outflow Extension.`
+        : "Broadcasted campaigns. Open or reload the Outflow Extension in Chrome to complete sync."
+    );
+  }, [campaigns, extensionConnected]);
+
+  const dispatchOutreachToExtension = useCallback(
+    (campaign: OutreachCampaign, leadsToQueue: Business[]) => {
+      const withNumbers = leadsToQueue.filter(
+        (l) => l.number && l.number.trim() !== ""
+      );
+      if (withNumbers.length === 0) {
+        return { ok: false, message: "No leads with phone numbers to message." };
+      }
+
+      broadcastCampaignsToExtension(campaigns);
+      window.postMessage(
+        {
+          type: "OUTFLOW_START_WHATSAPP_OUTREACH",
+          campaign,
+          leads: withNumbers,
+        },
+        "*"
+      );
+
+      return {
+        ok: true,
+        message: extensionConnected
+          ? `Sent ${withNumbers.length} leads to Outflow Extension for "${campaign.name}".`
+          : `Queued ${withNumbers.length} leads. Open the Outflow Extension sidebar if WhatsApp Web does not open automatically.`,
+      };
+    },
+    [campaigns, extensionConnected]
+  );
+
   const addTab = useCallback(() => {
     const newTab: TabData = {
       id: crypto.randomUUID(),
@@ -359,7 +571,15 @@ export function useOutflowStore() {
     activeTab,
     activeTabId,
     setActiveTabId,
+    campaigns,
+    saveCampaign,
+    deleteCampaign,
+    mergeCampaignsFromExtension,
+    syncCampaignsWithExtension,
+    dispatchOutreachToExtension,
+    extensionConnected,
     analytics,
+    handoffLeads,
     filteredBusinesses,
     searchQuery,
     setSearchQuery,
@@ -376,6 +596,7 @@ export function useOutflowStore() {
     setExtensionNotice,
     parseAndAdd,
     importStructuredLeads,
+    applyExtensionOutreachUpdates,
     addManualLead,
     updateLead,
     removeLead,

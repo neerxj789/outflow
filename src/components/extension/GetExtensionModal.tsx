@@ -26,13 +26,19 @@ export function GetExtensionModal({ open, onClose }: GetExtensionModalProps) {
   if (!open) return null;
 
   const appOrigin =
-    typeof window !== "undefined" ? window.location.origin : "";
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "https://outfloww.netlify.app";
 
   const handleDownload = async () => {
     setErrorMsg(null);
     setDownloadStatus("working");
     try {
-      const response = await fetch("/api/extension.zip");
+      let response = await fetch("/outflow-extension.zip");
+      const contentType = response.headers.get("content-type") || "";
+      if (!response.ok || contentType.includes("text/html")) {
+        response = await fetch("/api/extension.zip");
+      }
       if (!response.ok) {
         throw new Error("Could not download the extension archive.");
       }
@@ -103,7 +109,7 @@ export function GetExtensionModal({ open, onClose }: GetExtensionModalProps) {
         </div>
 
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-          Extract Name, Mobile Number, Email, and Source Link from any open webpage or search results list—automatically scrolling through pages up to 200 leads and sending them straight into Outflow.
+          Extract Name, Mobile Number, Email, and Source Link from any open webpage—then run multi-step WhatsApp Web outreach sequences with keyword reply matching and desktop handoff alerts directly from your browser.
         </p>
 
         <div className="space-y-3">

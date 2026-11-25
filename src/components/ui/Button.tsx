@@ -53,7 +53,7 @@ export function Button({
     <button
       disabled={isDisabled}
       aria-busy={isWorking}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizeStyles} ${variantStyles[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap shrink-0 transition-all duration-100 active:scale-[0.97] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100 ${sizeStyles} ${variantStyles[variant]} ${className}`}
       {...props}
     >
       {isWorking ? (

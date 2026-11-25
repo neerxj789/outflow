@@ -6,6 +6,7 @@ import {
   Globe02Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
+import type { WorkspaceSection } from "../../types/outflow";
 import type { useOutflowStore } from "../../hooks/useOutflowStore";
 import {
   exportBusinessesToCSV,
@@ -17,6 +18,8 @@ import { PipelineChart } from "../analytics/PipelineChart";
 import { ImporterPanel } from "./ImporterPanel";
 import { ManualLeadPanel } from "./ManualLeadPanel";
 import { LeadsTable } from "./LeadsTable";
+import { WorkspaceSectionSwitch } from "../outreach/WorkspaceSectionSwitch";
+import { OutreachCampaignSection } from "../outreach/OutreachCampaignSection";
 import { Input } from "../ui/Input";
 import { Toggle } from "../ui/Toggle";
 import { Button } from "../ui/Button";
@@ -34,6 +37,7 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
     activeTab,
     activeTabId,
     setActiveTabId,
+    extensionConnected,
     analytics,
     filteredBusinesses,
     searchQuery,
@@ -58,16 +62,26 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
     deleteTab,
   } = store;
 
+  const [section, setSection] = useState<WorkspaceSection>("scrape");
   const [isAddingLead, setIsAddingLead] = useState(false);
 
   return (
     <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="font-serif text-3xl md:text-4xl text-[var(--text-primary)] tracking-tight">
-          Lead Workspace
-        </h1>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <h1 className="font-serif text-3xl md:text-4xl text-[var(--text-primary)] tracking-tight">
+            Lead Workspace
+          </h1>
+          <WorkspaceSectionSwitch
+            section={section}
+            onChange={setSection}
+            leadsCount={analytics.total}
+            outreachCount={analytics.activePipeline}
+          />
+        </div>
+
         <div className="flex items-center gap-2.5 flex-wrap">
-          {hasActiveFilters && (
+          {section === "scrape" && hasActiveFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
               Clear All Filters
             </Button>
@@ -110,92 +124,109 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
         onDeleteTab={deleteTab}
       />
 
-      <KpiBar
-        analytics={analytics}
-        contactFilter={contactFilter}
-        statusFilter={statusFilter}
-        onSelectContactFilter={setContactFilter}
-        onSelectActivePipeline={() =>
-          setStatusFilter(statusFilter === "Interested" ? "All" : "Interested")
-        }
-        onResetFilters={clearFilters}
-      />
-
-      <PipelineChart
-        analytics={analytics}
-        statusFilter={statusFilter}
-        onSelectStatus={setStatusFilter}
-      />
-
-      <ImporterPanel onParseData={parseAndAdd} />
-
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <Input
-            leadingIcon={Search01Icon}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onClear={() => setSearchQuery("")}
-            placeholder="Search name, phone, source link, email..."
-            className="w-full sm:max-w-sm"
-          />
-          <Toggle
-            label="Phone numbers only"
-            checked={onlyWithPhone}
-            onChange={setOnlyWithPhone}
-          />
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Button
-            variant="secondary"
-            size="md"
-            icon={Add01Icon}
-            onClick={() => setIsAddingLead((prev) => !prev)}
-          >
-            Add Lead
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            icon={File01Icon}
-            disabled={!activeTab || filteredBusinesses.length === 0}
-            onClick={() =>
-              activeTab && exportBusinessesToPDF(activeTab, filteredBusinesses)
+      {section === "scrape" && (
+        <>
+          <KpiBar
+            analytics={analytics}
+            contactFilter={contactFilter}
+            statusFilter={statusFilter}
+            onSelectContactFilter={setContactFilter}
+            onSelectActivePipeline={() =>
+              setStatusFilter(
+                statusFilter === "Interested" ? "All" : "Interested"
+              )
             }
-          >
-            Export PDF
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            icon={Download01Icon}
-            disabled={!activeTab || filteredBusinesses.length === 0}
-            onClick={() =>
-              activeTab && exportBusinessesToCSV(activeTab, filteredBusinesses)
-            }
-          >
-            Export CSV
-          </Button>
-        </div>
-      </div>
+            onResetFilters={clearFilters}
+          />
 
-      {isAddingLead && (
-        <ManualLeadPanel
-          onAddLead={addManualLead}
-          onClose={() => setIsAddingLead(false)}
-        />
+          <PipelineChart
+            analytics={analytics}
+            statusFilter={statusFilter}
+            onSelectStatus={setStatusFilter}
+          />
+
+          <ImporterPanel onParseData={parseAndAdd} />
+
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
+              <Input
+                leadingIcon={Search01Icon}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onClear={() => setSearchQuery("")}
+                placeholder="Search name, phone, source link, email..."
+                className="w-full sm:max-w-sm"
+              />
+              <Toggle
+                label="Phone numbers only"
+                checked={onlyWithPhone}
+                onChange={setOnlyWithPhone}
+              />
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Button
+                variant="secondary"
+                size="md"
+                icon={Add01Icon}
+                onClick={() => setIsAddingLead((prev) => !prev)}
+              >
+                Add Lead
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                icon={File01Icon}
+                disabled={!activeTab || filteredBusinesses.length === 0}
+                onClick={() =>
+                  activeTab &&
+                  exportBusinessesToPDF(activeTab, filteredBusinesses)
+                }
+              >
+                Export PDF
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                icon={Download01Icon}
+                disabled={!activeTab || filteredBusinesses.length === 0}
+                onClick={() =>
+                  activeTab &&
+                  exportBusinessesToCSV(activeTab, filteredBusinesses)
+                }
+              >
+                Export CSV
+              </Button>
+            </div>
+          </div>
+
+          {isAddingLead && (
+            <ManualLeadPanel
+              onAddLead={addManualLead}
+              onClose={() => setIsAddingLead(false)}
+            />
+          )}
+
+          <LeadsTable
+            totalInTab={activeTab?.businesses.length || 0}
+            businesses={filteredBusinesses}
+            hasActiveFilters={hasActiveFilters}
+            onResetFilters={clearFilters}
+            onUpdateLead={updateLead}
+            onRemoveLead={removeLead}
+            onOpenManualAdd={() => setIsAddingLead(true)}
+          />
+        </>
       )}
 
-      <LeadsTable
-        totalInTab={activeTab?.businesses.length || 0}
-        businesses={filteredBusinesses}
-        hasActiveFilters={hasActiveFilters}
-        onResetFilters={clearFilters}
-        onUpdateLead={updateLead}
-        onRemoveLead={removeLead}
-        onOpenManualAdd={() => setIsAddingLead(true)}
-      />
+      {section === "outreach" && (
+        <OutreachCampaignSection
+          tabs={tabs}
+          activeTabId={activeTabId}
+          onUpdateLeadStatus={(id, st) => updateLead(id, { status: st })}
+          extensionConnected={extensionConnected}
+        />
+      )}
     </main>
   );
 }

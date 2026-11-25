@@ -3,88 +3,476 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Outflow Scraper</title>
+    <title>Outflow</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
-        <span class="brand">Outflow</span>
-        <span id="counter" class="counter">0 / 200</span>
+    <main class="app-shell">
+      <!-- 1. Top Navigation Bar -->
+      <header class="top-bar">
+        <nav class="segmented-nav" role="tablist" aria-label="Workspace mode">
+          <button
+            type="button"
+            class="nav-btn active"
+            data-tab="scrape"
+            role="tab"
+            aria-selected="true"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <span>Scrape</span>
+          </button>
+          <button
+            type="button"
+            class="nav-btn"
+            data-tab="outreach"
+            role="tab"
+            aria-selected="false"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+            <span>Outreach</span>
+          </button>
+        </nav>
+
+        <div class="top-bar-tools">
+          <span id="counter" class="count-badge">0 / 200</span>
+          <button
+            id="theme-toggle"
+            type="button"
+            class="icon-btn"
+            title="Switch Theme"
+            aria-label="Switch Theme"
+          ></button>
+          <button
+            id="toggle-settings-btn"
+            type="button"
+            class="icon-btn"
+            title="App Settings"
+            aria-label="App Settings"
+            aria-expanded="false"
+          >
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
       </header>
 
-      <section class="panel">
-        <div class="field">
-          <label for="outflow-url" class="label">Outflow App URL</label>
+      <!-- Collapsible Settings Drawer (Tucked away until clicked) -->
+      <section class="settings-drawer" id="settings-drawer">
+        <label class="field-label" for="outflow-url">Outflow App URL</label>
+        <input
+          id="outflow-url"
+          type="url"
+          placeholder="https://outfloww.netlify.app"
+          class="input"
+        />
+      </section>
+
+      <!-- ============================
+           SECTION 1: SCRAPE
+           ============================ -->
+      <div id="view-scrape" class="tab-view">
+        <!-- Primary Action Hero -->
+        <section class="scrape-hero" id="scrape-hero">
+          <div class="action-row">
+            <button id="start-btn" type="button" class="btn btn-primary">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+              <span>Start Scrape</span>
+            </button>
+            <button id="stop-btn" type="button" class="btn btn-danger-subtle flex-1" hidden>
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              <span>Stop Scrape</span>
+            </button>
+            <button
+              id="clear-btn"
+              type="button"
+              class="icon-btn icon-btn-bordered"
+              title="Clear current tab"
+              aria-label="Clear current tab"
+            >
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14H6L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="scrape-meta">
+            <label class="switch-row" for="scan-links">
+              <span class="switch-label">Scan linked pages for email &amp; phone</span>
+              <span class="switch">
+                <input id="scan-links" type="checkbox" />
+                <span class="switch-track">
+                  <span class="switch-thumb"></span>
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div class="status-line" id="scrape-status-line">
+            <span class="status-dot ready" id="scrape-status-dot"></span>
+            <span id="status-bar" class="status-text">Ready to extract leads from the open page.</span>
+          </div>
+          <div id="error-bar" class="error-banner" hidden></div>
+        </section>
+
+        <!-- Clean Tab Bar -->
+        <section class="tabs-bar" aria-label="Scrape tabs">
+          <div id="scrape-tabs-strip" class="tabs-strip"></div>
+          <button id="create-scrape-tab-btn" type="button" class="tab-add-btn">
+            <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>New Tab</span>
+          </button>
+        </section>
+
+        <!-- Collapsible New Tab Drawer -->
+        <div class="inline-drawer" id="new-scrape-tab-box" hidden>
           <input
-            id="outflow-url"
-            type="url"
-            placeholder="https://your-outflow-app-url"
+            id="new-scrape-tab-name"
+            type="text"
+            placeholder="Tab name (e.g. Real Estate)..."
             class="input"
           />
-        </div>
-
-        <label class="toggle-row">
-          <input id="scan-links" type="checkbox" />
-          <span>Scan linked pages for email &amp; phone</span>
-        </label>
-
-        <div class="actions">
-          <button id="start-btn" type="button" class="btn btn-primary">
-            Start Scrape
+          <button id="save-scrape-tab-btn" type="button" class="btn btn-secondary btn-sm">
+            Create
           </button>
-          <button id="stop-btn" type="button" class="btn btn-danger" hidden>
-            Stop
-          </button>
-          <button id="clear-btn" type="button" class="btn btn-secondary">
-            Clear
+          <button id="cancel-scrape-tab-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Cancel">
+            <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         </div>
 
-        <div id="status-bar" class="status-bar">
-          Ready to extract leads from the open page.
-        </div>
-        <div id="error-bar" class="error-bar" hidden></div>
-      </section>
+        <!-- Contacts Workspace -->
+        <section class="contacts-section">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <label class="select-all-wrap" id="select-all-wrap" hidden title="Select all contacts">
+                <input id="select-all-leads" type="checkbox" class="custom-checkbox" />
+              </label>
+              <h2 class="section-title">Contacts</h2>
+              <span id="page-indicator" class="page-badge">Page 1</span>
+            </div>
+            <div class="header-actions">
+              <button id="toggle-add-contact-btn" type="button" class="btn btn-ghost btn-sm">
+                <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Add</span>
+              </button>
+              <button id="upload-csv-trigger-btn" type="button" class="btn btn-ghost btn-sm">
+                <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span>CSV</span>
+              </button>
+              <input id="csv-file-input" type="file" accept=".csv,.txt" hidden />
+            </div>
+          </div>
 
-      <section class="table-card">
-        <div class="table-header">
-          <span class="table-title">Extracted Contacts</span>
-          <span id="page-indicator" class="page-indicator">Page 1</span>
+          <!-- Collapsible Add Contact Form -->
+          <div id="add-contact-box" class="add-contact-form" hidden>
+            <div class="form-grid">
+              <input id="manual-name" type="text" placeholder="Name" class="input" />
+              <input id="manual-phone" type="tel" placeholder="Mobile (+91...)" class="input" />
+              <input id="manual-email" type="email" placeholder="Email" class="input" />
+              <input id="manual-link" type="url" placeholder="Website / Link" class="input" />
+            </div>
+            <div class="form-actions">
+              <button id="cancel-manual-contact-btn" type="button" class="btn btn-ghost btn-sm">
+                Cancel
+              </button>
+              <button id="save-manual-contact-btn" type="button" class="btn btn-secondary btn-sm">
+                Save Contact
+              </button>
+            </div>
+          </div>
+
+          <!-- Rich Empty State -->
+          <div id="empty-state" class="empty-card">
+            <div class="empty-icon-wrap">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            </div>
+            <div class="empty-title">No contacts in this tab yet</div>
+            <div class="empty-desc">
+              Open any listing or search page and click Start Scrape, or add contacts via CSV.
+            </div>
+          </div>
+
+          <!-- Clean Contact Cards List -->
+          <ul id="leads-list" class="contact-list" hidden></ul>
+        </section>
+
+        <!-- Contextual Bulk Bar (Only visible when > 0 contacts selected) -->
+        <div class="bulk-bar" id="selection-bar" hidden>
+          <span class="bulk-count" id="selection-count-label">0 selected</span>
+          <div class="bulk-controls">
+            <div id="assign-list-dropdown" class="custom-select-wrap"></div>
+            <input
+              id="assign-new-list-input"
+              type="text"
+              placeholder="List name..."
+              class="input input-sm"
+              hidden
+            />
+            <button id="assign-list-btn" type="button" class="btn btn-accent-soft btn-sm">
+              Add to List
+            </button>
+          </div>
         </div>
 
-        <div id="empty-state" class="empty-state">
-          Open any webpage with links or listings and click Start Scrape.
-        </div>
+        <!-- Footer: Primary (Send to Outflow + Start Campaign), Secondary (Download CSV + Copy CSV) -->
+        <footer class="footer-bar" id="scrape-footer" hidden>
+          <div class="footer-row">
+            <button id="send-outflow-btn" type="button" class="btn btn-secondary flex-1">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="10" y1="14" x2="21" y2="3" />
+              </svg>
+              <span>Send to Outflow</span>
+            </button>
+            <button id="move-outreach-btn" type="button" class="btn btn-primary flex-1">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+              <span>Start Campaign</span>
+            </button>
+          </div>
+          <div class="footer-row footer-secondary">
+            <button id="download-csv-btn" type="button" class="btn btn-muted btn-xs flex-1">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Download CSV</span>
+            </button>
+            <button id="copy-csv-btn" type="button" class="btn btn-muted btn-xs flex-1">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span>Copy CSV</span>
+            </button>
+          </div>
+        </footer>
+      </div>
 
-        <div id="table-wrap" class="table-wrap" hidden>
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Mobile</th>
-                <th>Email</th>
-                <th>Source</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="leads-body"></tbody>
-          </table>
-        </div>
-      </section>
+      <!-- ============================
+           SECTION 2: OUTREACH
+           ============================ -->
+      <div id="view-outreach" class="tab-view" hidden>
+        <section class="outreach-controls">
+          <!-- Target List + Progressive Inline Actions -->
+          <div class="field-group">
+            <div class="row-between">
+              <span class="field-label no-mb">Target List</span>
+              <div class="inline-actions">
+                <button id="outreach-upload-btn" type="button" class="btn btn-ghost btn-xs">
+                  <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  <span>Upload CSV</span>
+                </button>
+                <input id="outreach-csv-input" type="file" accept=".csv,.txt" hidden />
+                <button id="create-list-btn" type="button" class="btn btn-ghost btn-xs">
+                  <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  <span>New List</span>
+                </button>
+              </div>
+            </div>
+            <div id="outreach-list-dropdown" class="custom-select-wrap"></div>
+          </div>
 
-      <footer class="footer-actions">
-        <button id="copy-csv-btn" type="button" class="btn btn-secondary" disabled>
-          Copy CSV
-        </button>
-        <button id="download-csv-btn" type="button" class="btn btn-secondary" disabled>
-          Download CSV
-        </button>
-        <button id="send-outflow-btn" type="button" class="btn btn-primary" disabled>
-          Send to Outflow
-        </button>
-      </footer>
-    </div>
+          <!-- Collapsible New List Creator -->
+          <div id="new-list-box" class="inline-drawer inline-drawer-card" hidden>
+            <input
+              id="new-list-name"
+              type="text"
+              placeholder="List name (e.g. Real Estate)..."
+              class="input"
+            />
+            <button id="save-new-list-btn" type="button" class="btn btn-secondary btn-sm">
+              Save
+            </button>
+            <button id="cancel-new-list-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Cancel">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Platform Switcher -->
+          <div class="field-group">
+            <span class="field-label no-mb">Channel</span>
+            <div class="segmented-control" role="radiogroup">
+              <button
+                type="button"
+                id="platform-whatsapp-btn"
+                class="seg-btn active"
+                role="radio"
+                aria-checked="true"
+              >
+                <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                </svg>
+                <span>WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                id="platform-email-btn"
+                class="seg-btn"
+                role="radio"
+                aria-checked="false"
+              >
+                <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                  <polyline points="22,6 12,13 2,6" />
+                </svg>
+                <span>Email</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 5 Message Templates Custom Dropdown -->
+          <div class="field-group">
+            <span class="field-label no-mb">Template</span>
+            <div id="outreach-template-dropdown" class="custom-select-wrap"></div>
+          </div>
+
+          <!-- Email Subject (Shown only when Email selected) -->
+          <div id="email-subject-group" class="field-group" hidden>
+            <label for="outreach-subject" class="field-label no-mb">Subject</label>
+            <input
+              id="outreach-subject"
+              type="text"
+              placeholder="Creative design &amp; video production support for {{name}}"
+              class="input"
+            />
+          </div>
+
+          <!-- Message Editor -->
+          <div class="field-group">
+            <div class="row-between">
+              <label for="outreach-message" class="field-label no-mb" id="message-label">
+                WhatsApp Message
+              </label>
+              <div class="var-chips">
+                <button type="button" class="chip-btn" data-var="{{name}}">{{name}}</button>
+                <button type="button" class="chip-btn" data-var="{{website}}">{{website}}</button>
+                <button type="button" class="chip-btn" data-var="{{number}}">{{number}}</button>
+                <button type="button" class="chip-btn" data-var="{{email}}">{{email}}</button>
+              </div>
+            </div>
+            <textarea
+              id="outreach-message"
+              rows="4"
+              class="textarea"
+              placeholder="Write your outreach message..."
+            ></textarea>
+          </div>
+
+          <!-- Primary Outreach CTA -->
+          <div class="action-row">
+            <button id="send-outreach-btn" type="button" class="btn btn-primary">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+              <span>Send Outreach</span>
+            </button>
+            <button id="stop-outreach-btn" type="button" class="btn btn-danger-subtle flex-1" hidden>
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              <span>Stop Outreach</span>
+            </button>
+            <button
+              id="clear-log-btn"
+              type="button"
+              class="icon-btn icon-btn-bordered"
+              title="Clear execution log"
+              aria-label="Clear execution log"
+            >
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14H6L5 6" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="status-line">
+            <span class="status-dot ready" id="outreach-status-dot"></span>
+            <span id="outreach-status-bar" class="status-text">Ready to send outreach.</span>
+          </div>
+          <div id="outreach-error-bar" class="error-banner" hidden></div>
+        </section>
+
+        <!-- Execution Log Section -->
+        <section class="contacts-section">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <h2 class="section-title">Execution Log</h2>
+              <span id="log-count-indicator" class="page-badge">0 entries</span>
+            </div>
+          </div>
+
+          <!-- Rich Empty State -->
+          <div id="log-empty-state" class="empty-card">
+            <div class="empty-icon-wrap">
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+            </div>
+            <div class="empty-title">No outreach activity yet</div>
+            <div class="empty-desc">
+              Click Send Outreach above to watch live opening, drafting, and delivery logs.
+            </div>
+          </div>
+
+          <div id="log-list" class="log-list" hidden></div>
+        </section>
+      </div>
+    </main>
 
     <script src="sidepanel.js"></script>
   </body>

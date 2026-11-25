@@ -8,19 +8,20 @@ Outflow is a free, client-side lead scraper extension and outreach CRM. Extract 
   - Works on Google Search, Google Maps, business directories, or any open webpage containing lists or links.
   - Auto-scrolls and auto-paginates up to **200 leads** per run, with a manual **Stop** button at any time.
   - Optional background **Scan linked pages** toggle using standard HTTP/HTML matching (no AI) that gracefully skips bot-protected (`403`/`429`/captcha) sites.
-  - **Copy CSV**, **Download CSV**, or click **Send to Outflow** to push leads straight into your active CRM tab.
-- **Zero-Mock-Data Empty State**: Boots cleanly with empty lists and local browser persistence (`localStorage`).
-- **Interconnected Analytics**: Shared workspace store drives interactive KPI cards, pipeline distribution bars, and cross-filtered lead tables.
+  - **WhatsApp Web Outreach Sequencer**: Automate `web.whatsapp.com` outreach with zero API keys—verifies registered WhatsApp numbers, sends personalized multi-step sequences with per-campaign delays and daily caps, classifies replies via keyword rules (plus optional local BYOK AI fallback), and triggers Chrome desktop notifications when a lead reaches **Needs Handoff**.
+  - **Copy CSV**, **Download CSV**, or click **Send to Outflow** to sync leads, campaigns, and statuses straight with your Outflow workspace tab.
+- **Zero-Mock-Data Empty State**: Boots cleanly with empty lists and campaigns stored locally in your browser (`localStorage`).
+- **Interconnected Analytics**: Shared workspace store drives interactive KPI cards, pipeline distribution bars, Handoff Queue, and cross-filtered lead tables.
 - **Modular UI Primitives**: Standalone components (`Button`, `Card`, `Input`, `Dropdown`, `Toggle`, `CalendarPicker`, `Alert`, `Warning`, `Message`) with empty, active, and error states.
 - **One-Click Exports & Legal Pages**: Export filtered leads to CSV or formatted PDF, and view built-in Terms of Service, Privacy Policy, and Cookie Policy pages.
 
 ## Installing the Chrome Extension
 
-1. Start the app (`npm run dev`) and click **Get Extension** in the header, or download `/api/extension.zip`.
+1. Open Outflow (`https://outfloww.netlify.app` or local `npm run dev`), click **Get Extension** in the header, or download `/outflow-extension.zip`.
 2. Unzip `outflow-extension.zip` (or use the `extension/` folder directly).
 3. Open `chrome://extensions` in Google Chrome and turn on **Developer mode**.
 4. Click **Load unpacked** and select the `extension` folder.
-5. Paste your Outflow app URL into the extension Side Panel and click **Start Scrape** on any open webpage.
+5. Keep `https://outfloww.netlify.app` (or your local URL) in the extension Side Panel and click **Start Scrape** on any open webpage.
 
 ## Developer Seed Module
 

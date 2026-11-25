@@ -34,7 +34,12 @@ export default function App() {
   const [isExtensionModalOpen, setIsExtensionModalOpen] = useState(false);
 
   const store = useOutflowStore();
-  const { importStructuredLeads } = store;
+  const {
+    importStructuredLeads,
+    applyExtensionOutreachUpdates,
+    mergeCampaignsFromExtension,
+    setExtensionNotice,
+  } = store;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -50,7 +55,7 @@ export default function App() {
     }
   }, [theme]);
 
-  // Listen for leads pushed from the Outflow Chrome Extension
+  // Listen for leads, campaigns, and live WhatsApp outreach updates from Outflow Extension
   useEffect(() => {
     const handleImport = (leads: IncomingExtensionLead[]) => {
       if (!Array.isArray(leads) || leads.length === 0) return;
@@ -59,12 +64,30 @@ export default function App() {
     };
 
     const onWindowMessage = (event: MessageEvent) => {
+      if (!event.data || typeof event.data !== "object") return;
+
       if (
-        event.data &&
         event.data.type === "OUTFLOW_EXTENSION_IMPORT" &&
         Array.isArray(event.data.leads)
       ) {
         handleImport(event.data.leads);
+      }
+
+      if (
+        event.data.type === "OUTFLOW_EXT_OUTREACH_UPDATES" &&
+        Array.isArray(event.data.updates)
+      ) {
+        applyExtensionOutreachUpdates(event.data.updates);
+        if (event.data.notice) {
+          setExtensionNotice(String(event.data.notice));
+        }
+      }
+
+      if (
+        event.data.type === "OUTFLOW_EXT_CAMPAIGNS_SYNC" &&
+        Array.isArray(event.data.campaigns)
+      ) {
+        mergeCampaignsFromExtension(event.data.campaigns);
       }
     };
 
@@ -83,7 +106,12 @@ export default function App() {
       window.removeEventListener("message", onWindowMessage);
       window.removeEventListener("outflow:extension-leads", onCustomEvent);
     };
-  }, [importStructuredLeads]);
+  }, [
+    importStructuredLeads,
+    applyExtensionOutreachUpdates,
+    mergeCampaignsFromExtension,
+    setExtensionNotice,
+  ]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));

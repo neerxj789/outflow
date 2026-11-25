@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Outflow Universal Lead Scraper",
-  "version": "1.0.0",
-  "description": "Extract Name, Email, Mobile Number, and Source Link from any webpage or search listing directly into Outflow.",
+  "name": "Outflow Universal Lead Scraper & Outreach",
+  "version": "1.1.0",
+  "description": "Extract Name, Email, Mobile Number, and Source Link from any webpage and run zero-API WhatsApp Web outreach sequences.",
   "permissions": [
     "activeTab",
     "scripting",
     "storage",
     "sidePanel",
-    "tabs"
+    "tabs",
+    "notifications"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -16,11 +17,23 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://outfloww.netlify.app/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://*.run.app/*"
+      ],
+      "js": ["outflow-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "side_panel": {
     "default_path": "sidepanel.html"
   },
   "action": {
-    "default_title": "Open Outflow Scraper"
+    "default_title": "Open Outflow Scraper & Outreach"
   },
   "icons": {
     "16": "icons/icon16.png",

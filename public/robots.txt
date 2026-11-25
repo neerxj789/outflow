@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://outfloww.netlify.app/sitemap.xml
