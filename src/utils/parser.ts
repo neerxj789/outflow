@@ -25,9 +25,13 @@ export function extractPhone(text: string): string {
 
   for (const seg of segments) {
     if (!/[a-zA-Z]{5,}/.test(seg)) {
-      const digitsOnly = seg.replace(/\D/g, "");
-      if (digitsOnly.length >= 8 && digitsOnly.length <= 15) {
-        return seg.trim();
+      const phoneOnlyMatch = seg.match(/\+?\d[\d\s().-]{6,18}\d/);
+      if (phoneOnlyMatch) {
+        const candidate = phoneOnlyMatch[0].trim();
+        const digitsOnly = candidate.replace(/\D/g, "");
+        if (digitsOnly.length >= 8 && digitsOnly.length <= 15) {
+          return candidate;
+        }
       }
     }
   }
@@ -93,6 +97,21 @@ export function isGoogleOrMapsUrl(url: string): boolean {
     u.includes("bing.com/maps") ||
     u.includes("apple.com/maps")
   );
+}
+
+export function hasExternalWebsite(url: string): boolean {
+  if (!url || typeof url !== "string") return false;
+  const u = url.toLowerCase().trim();
+  if (!u || isGoogleOrMapsUrl(u)) return false;
+  if (
+    u.includes("google.com/maps") ||
+    u.includes("/maps/place/") ||
+    u.includes("google.com/search") ||
+    u.includes("maps.app.goo.gl")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function extractWebsite(text: string): string {

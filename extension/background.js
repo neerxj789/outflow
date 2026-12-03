@@ -1,10 +1,31 @@
 const MAX_LEADS = 200;
 const DEFAULT_OUTFLOW_URL = "https://outfloww.netlify.app";
 
+const DEFAULT_SETTINGS = {
+  scrapeOrder: "round-robin", // round-robin | sequential
+  querySafetyMode: "safe-natural", // safe-natural | deep-operators
+  scrapeDelayMinSec: 4,
+  scrapeDelayMaxSec: 8,
+  cooldownEveryPages: 8,
+  cooldownDurationSec: 12,
+  maxPagesPerQuery: 3,
+  autoDismissPopups: true,
+  outreachDelayMinSec: 5,
+  outreachDelayMaxSec: 10,
+  outreachDailyCap: 80,
+  defaultCountryCode: "+91",
+  skipAlreadyContacted: true,
+};
+
 const state = {
   isRunning: false,
+  isPaused: false,
   shouldStop: false,
+  batchActive: false,
   isEnriching: false,
+  verificationRequired: false,
+  verificationTabId: null,
+  pinnedWindowId: null,
   tabId: null,
   pageCount: 1,
   scrapeTabs: [{ id: "tab-1", name: "Tab 1", leads: [] }],
@@ -15,24 +36,30 @@ const state = {
   skippedBlocked: 0,
   scanLinkedPages: true,
   outflowUrl: DEFAULT_OUTFLOW_URL,
+  settings: { ...DEFAULT_SETTINGS },
   statusText: "Ready to extract leads from the open page.",
   errorText: "",
 };
 
 const outreach = {
   status: "idle", // idle | running | paused | stopped | completed | error
+  isPaused: false,
   platform: "whatsapp", // whatsapp | email
-  subject: "Creative design & video production support for {{name}}",
-  message:
-    "Hi {{name}}, love your brand work. I'm a creative designer running a small team that helps businesses & agencies behind the scenes with graphic design, video editing, and motion content. Would you be open to collaborating if you ever have overflow client projects?",
+  subject: "",
+  message: "",
   selectedListId: "all",
   contacts: [],
-  logs: [], // { id, leadId, text, status: "queued"|"sending"|"sent"|"error", timestamp }
+  logs: [], // { id, leadId, target, platform, status, text, timestamp }
   stats: {
     sent: 0,
     errors: 0,
+    skipped: 0,
     total: 0,
   },
+  sentHistory: [], // { channel, contactKey, msgHash, date }
+  dailySentDate: "",
+  dailySentCount: 0,
+  pinnedWindowId: null,
   waTabId: null,
   gmailTabId: null,
   activeLeadName: "",
@@ -45,12 +72,46 @@ const outreach = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function randomDelayMs(minSec, maxSec) {
+  const min = Math.max(1, Number(minSec) || 1);
+  const max = Math.max(min, Number(maxSec) || min);
+  const sec = min + Math.random() * (max - min);
+  return Math.round(sec * 1000);
+}
+
+function getTodayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function simpleHash(str) {
+  let h = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function normalizeEmailKey(email) {
+  return (email || "").trim().toLowerCase();
+}
+
+function normalizePhoneTailKey(rawPhone) {
+  const digits = (rawPhone || "").replace(/\D/g, "");
+  if (digits.length < 7) return "";
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
 function makeLeadKey(lead) {
+  const email = normalizeEmailKey(lead.email);
+  const phoneTail = normalizePhoneTailKey(lead.number);
   const name = (lead.name || "").toLowerCase().trim();
   const link = (lead.sourceLink || lead.website || "").toLowerCase().trim();
-  const num = (lead.number || "").replace(/\D/g, "");
-  const email = (lead.email || "").toLowerCase().trim();
-  return `${name}|${num}|${email}|${link}`;
+  if (email && phoneTail) return `ep:${email}|${phoneTail}`;
+  if (phoneTail) return `p:${phoneTail}`;
+  if (email) return `e:${email}`;
+  return `nl:${name}|${link}`;
 }
 
 function getTargetScrapeTab() {
@@ -120,7 +181,6 @@ function buildAllOutreachLists() {
   }
 
   for (const appTab of state.appSyncedTabs) {
-    // Avoid duplicates if same id
     lists.push({
       id: `app:${appTab.id}`,
       name: `${appTab.name} (App)`,
@@ -151,7 +211,6 @@ function resolveContactsForListId(listId) {
     const appTab = state.appSyncedTabs.find((t) => t.id === aid);
     return appTab?.businesses || [];
   }
-  // Direct fallback check
   const directCustom = state.customLists.find((l) => l.id === listId);
   if (directCustom) return directCustom.contacts || [];
   const directTab = state.scrapeTabs.find((t) => t.id === listId);
@@ -169,6 +228,7 @@ function ensureStorageLoaded() {
       [
         "outflowUrl",
         "scanLinkedPages",
+        "outflowSettings",
         "scrapeTabs",
         "activeScrapeTabId",
         "customLists",
@@ -178,11 +238,17 @@ function ensureStorageLoaded() {
         "outreachPlatform",
         "outreachSubject",
         "outreachMessage",
+        "outreachSentHistory",
+        "outreachDailySentDate",
+        "outreachDailySentCount",
       ],
       (data) => {
         if (data.outflowUrl) state.outflowUrl = data.outflowUrl;
         if (typeof data.scanLinkedPages === "boolean") {
           state.scanLinkedPages = data.scanLinkedPages;
+        }
+        if (data.outflowSettings && typeof data.outflowSettings === "object") {
+          state.settings = { ...DEFAULT_SETTINGS, ...data.outflowSettings };
         }
         if (Array.isArray(data.scrapeTabs) && data.scrapeTabs.length > 0) {
           state.scrapeTabs = data.scrapeTabs;
@@ -201,8 +267,19 @@ function ensureStorageLoaded() {
         }
         if (Array.isArray(data.outreachLogs)) outreach.logs = data.outreachLogs;
         if (data.outreachPlatform) outreach.platform = data.outreachPlatform;
-        if (data.outreachSubject) outreach.subject = data.outreachSubject;
-        if (data.outreachMessage) outreach.message = data.outreachMessage;
+        if (typeof data.outreachSubject === "string") outreach.subject = data.outreachSubject;
+        if (typeof data.outreachMessage === "string") outreach.message = data.outreachMessage;
+        if (Array.isArray(data.outreachSentHistory)) {
+          outreach.sentHistory = data.outreachSentHistory.slice(-3000);
+        }
+        const today = getTodayStr();
+        if (data.outreachDailySentDate === today) {
+          outreach.dailySentDate = today;
+          outreach.dailySentCount = Number(data.outreachDailySentCount) || 0;
+        } else {
+          outreach.dailySentDate = today;
+          outreach.dailySentCount = 0;
+        }
         resolve();
       }
     );
@@ -217,14 +294,128 @@ function saveScrapeStorage() {
     activeScrapeTabId: state.activeScrapeTabId,
     customLists: state.customLists,
     appSyncedTabs: state.appSyncedTabs,
+    outflowSettings: state.settings,
   });
 }
 
-// Open Side Panel when clicking toolbar icon
+function saveOutreachStorage() {
+  chrome.storage.local.set({
+    selectedListId: outreach.selectedListId,
+    outreachLogs: outreach.logs.slice(0, 120),
+    outreachPlatform: outreach.platform,
+    outreachSubject: outreach.subject,
+    outreachMessage: outreach.message,
+    outreachSentHistory: outreach.sentHistory.slice(-3000),
+    outreachDailySentDate: outreach.dailySentDate,
+    outreachDailySentCount: outreach.dailySentCount,
+  });
+}
+
 if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
   chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
     .catch(() => {});
+}
+
+async function resolveCurrentWindowId(preferredWindowId = null) {
+  if (preferredWindowId) {
+    try {
+      const win = await chrome.windows.get(preferredWindowId);
+      if (win?.id) return win.id;
+    } catch {
+      // window no longer exists
+    }
+  }
+  try {
+    const activeTabs = await chrome.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+    });
+    if (activeTabs[0]?.windowId) return activeTabs[0].windowId;
+  } catch {
+    // fallback below
+  }
+  try {
+    const lastWin = await chrome.windows.getLastFocused({
+      windowTypes: ["normal"],
+    });
+    if (lastWin?.id) return lastWin.id;
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function buildOverlayPayload() {
+  if (
+    state.isRunning ||
+    state.isEnriching ||
+    state.isPaused ||
+    state.verificationRequired
+  ) {
+    const targetTab = getTargetScrapeTab();
+    return {
+      active: true,
+      mode: "scrape",
+      paused: state.isPaused,
+      verificationRequired: state.verificationRequired,
+      title: state.verificationRequired
+        ? "Outflow · Verification Needed"
+        : state.isPaused
+        ? `Outflow · Paused (${targetTab.name})`
+        : `Outflow · Scraping (${targetTab.leads.length}/${MAX_LEADS})`,
+      detail: state.statusText,
+    };
+  }
+
+  if (
+    outreach.loopActive ||
+    outreach.status === "running" ||
+    outreach.status === "paused"
+  ) {
+    return {
+      active: true,
+      mode: "outreach",
+      paused: outreach.isPaused,
+      verificationRequired: false,
+      title: outreach.isPaused
+        ? "Outflow · Outreach Paused"
+        : `Outflow · Sending (${outreach.stats.sent} sent)`,
+      detail: outreach.statusText,
+    };
+  }
+
+  return { active: false };
+}
+
+async function broadcastOverlayState() {
+  const payload = buildOverlayPayload();
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs) {
+      if (!t.id || !t.url || t.url.startsWith("chrome://")) continue;
+      chrome.tabs
+        .sendMessage(t.id, { type: "OVERLAY_STATE", payload })
+        .catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function sendVerificationNotification(tabName) {
+  if (!chrome.notifications?.create) return;
+  try {
+    chrome.notifications.create(`outflow-verify-${Date.now()}`, {
+      type: "basic",
+      iconUrl: "icons/icon128.png",
+      title: "Outflow: Human Verification Needed",
+      message: `Complete the security check in the active Chrome tab (${tabName}). Outflow will detect resolution and automatically continue.`,
+      priority: 2,
+    });
+  } catch {
+    // ignore notification errors
+  }
 }
 
 function getScrapePayload() {
@@ -232,6 +423,8 @@ function getScrapePayload() {
   const visibleLeads = getVisibleScrapeLeads();
   return {
     isRunning: state.isRunning || state.isEnriching,
+    isPaused: state.isPaused,
+    verificationRequired: state.verificationRequired,
     pageCount: state.pageCount,
     leads: visibleLeads,
     allLeadsCount: getAllContactsCombined().length,
@@ -250,6 +443,7 @@ function getScrapePayload() {
     skippedBlocked: state.skippedBlocked,
     scanLinkedPages: state.scanLinkedPages,
     outflowUrl: state.outflowUrl,
+    settings: state.settings,
     statusText: state.statusText,
     errorText: state.errorText,
     maxLeads: MAX_LEADS,
@@ -264,13 +458,14 @@ function broadcastState() {
       payload: getScrapePayload(),
     })
     .catch(() => {});
-  // Keep outreach lists counts updated too
   broadcastOutreachState();
+  broadcastOverlayState();
 }
 
 function getOutreachPayload() {
   return {
     status: outreach.status,
+    isPaused: outreach.isPaused,
     platform: outreach.platform,
     subject: outreach.subject,
     message: outreach.message,
@@ -279,21 +474,13 @@ function getOutreachPayload() {
     contacts: outreach.contacts,
     logs: outreach.logs,
     stats: outreach.stats,
+    dailySentCount: outreach.dailySentCount,
+    dailyCap: state.settings.outreachDailyCap,
     activeLeadName: outreach.activeLeadName,
     countdownSec: outreach.countdownSec,
     statusText: outreach.statusText,
     errorText: outreach.errorText,
   };
-}
-
-function saveOutreachStorage() {
-  chrome.storage.local.set({
-    selectedListId: outreach.selectedListId,
-    outreachLogs: outreach.logs.slice(0, 100),
-    outreachPlatform: outreach.platform,
-    outreachSubject: outreach.subject,
-    outreachMessage: outreach.message,
-  });
 }
 
 function broadcastOutreachState() {
@@ -306,6 +493,7 @@ function broadcastOutreachState() {
     })
     .catch(() => {});
   syncOutreachLogsToOutflowTabs(payload);
+  broadcastOverlayState();
 }
 
 async function syncOutreachLogsToOutflowTabs(payload) {
@@ -359,6 +547,70 @@ async function syncOutreachUpdatesToOutflowTabs(updates, notice = "") {
 }
 
 /* ===========================
+   PAUSE / VERIFICATION WATCHER
+   =========================== */
+
+async function waitWhilePausedOrVerifying(tabId = null, label = "Tab") {
+  while (!state.shouldStop) {
+    if (state.isPaused) {
+      await sleep(350);
+      continue;
+    }
+
+    if (state.verificationRequired && tabId) {
+      try {
+        await ensureContentScript(tabId);
+        const check = await chrome.tabs.sendMessage(tabId, {
+          type: "CHECK_VERIFICATION",
+        });
+        if (!check?.blocked) {
+          state.verificationRequired = false;
+          state.verificationTabId = null;
+          state.statusText = `Verification resolved on ${label} — resuming scraping...`;
+          broadcastState();
+          await sleep(1200);
+          return true;
+        }
+      } catch {
+        // Tab might be reloading after CAPTCHA submit
+      }
+      await sleep(1200);
+      continue;
+    }
+
+    return true;
+  }
+  return false;
+}
+
+async function triggerVerificationWait(tabId, label) {
+  state.verificationRequired = true;
+  state.verificationTabId = tabId;
+  state.statusText = `Verification needed on ${label} — solve check in Chrome tab to auto-resume.`;
+  sendVerificationNotification(label);
+  try {
+    await chrome.tabs.update(tabId, { active: true });
+  } catch {
+    // ignore
+  }
+  broadcastState();
+  return waitWhilePausedOrVerifying(tabId, label);
+}
+
+async function cancellableSleep(ms, allowPausedWait = true, isOutreach = false) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (isOutreach ? outreach.stopRequested : state.shouldStop) return false;
+    if (allowPausedWait && (isOutreach ? outreach.isPaused : state.isPaused)) {
+      await sleep(300);
+      continue;
+    }
+    await sleep(Math.min(250, Math.max(40, end - Date.now())));
+  }
+  return !(isOutreach ? outreach.stopRequested : state.shouldStop);
+}
+
+/* ===========================
    UNIVERSAL LEAD SCRAPER
    =========================== */
 
@@ -385,8 +637,6 @@ function mergeLeadsIntoTab(incoming, targetTab = getTargetScrapeTab()) {
   }
   return added;
 }
-
-
 
 function isBotBlockedHtml(html) {
   const lower = html.toLowerCase();
@@ -644,15 +894,16 @@ async function enrichSingleLead(lead) {
   }
 }
 
-async function enrichLinkedPages() {
+async function enrichLinkedPages(targetTab = getTargetScrapeTab()) {
   if (!state.scanLinkedPages || state.isEnriching || state.shouldStop) return;
   state.isEnriching = true;
   broadcastState();
 
-  const targetTab = getTargetScrapeTab();
-
   try {
     while (!state.shouldStop) {
+      await waitWhilePausedOrVerifying(null, targetTab.name);
+      if (state.shouldStop) break;
+
       const pending = (targetTab.leads || []).filter(
         (l) =>
           !state.enrichedKeys.has(l.id) &&
@@ -677,7 +928,7 @@ async function enrichLinkedPages() {
     }
   } finally {
     state.isEnriching = false;
-    if (!state.isRunning && !state.shouldStop) {
+    if (!state.isRunning && !state.shouldStop && !state.batchActive) {
       state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
     }
     broadcastState();
@@ -699,12 +950,14 @@ async function runScrapeStep(idleRounds = 0) {
   if (!state.isRunning || state.shouldStop || !state.tabId) return;
 
   const targetTab = getTargetScrapeTab();
+  await waitWhilePausedOrVerifying(state.tabId, targetTab.name);
+  if (!state.isRunning || state.shouldStop) return;
 
   if (targetTab.leads.length >= MAX_LEADS) {
     state.isRunning = false;
     state.statusText = `Reached ${MAX_LEADS} lead limit for ${targetTab.name}.`;
     broadcastState();
-    enrichLinkedPages();
+    enrichLinkedPages(targetTab);
     return;
   }
 
@@ -712,13 +965,22 @@ async function runScrapeStep(idleRounds = 0) {
     await ensureContentScript(state.tabId);
     const extractRes = await chrome.tabs.sendMessage(state.tabId, {
       type: "EXTRACT_PAGE",
+      autoDismissPopups: state.settings.autoDismissPopups,
     });
+
+    if (extractRes?.blocked) {
+      const ok = await triggerVerificationWait(state.tabId, targetTab.name);
+      if (ok && state.isRunning && !state.shouldStop) {
+        setTimeout(() => runScrapeStep(idleRounds), 400);
+      }
+      return;
+    }
 
     const added = mergeLeadsIntoTab(extractRes?.leads || [], targetTab);
     if (added > 0) {
       state.statusText = `Collected ${targetTab.leads.length} / ${MAX_LEADS} leads in ${targetTab.name} (Page ${state.pageCount}).`;
       broadcastState();
-      enrichLinkedPages();
+      enrichLinkedPages(targetTab);
     }
 
     if (targetTab.leads.length >= MAX_LEADS || !state.isRunning || state.shouldStop) {
@@ -728,18 +990,34 @@ async function runScrapeStep(idleRounds = 0) {
       return;
     }
 
+    const stepDelayMs = randomDelayMs(
+      state.settings.scrapeDelayMinSec,
+      state.settings.scrapeDelayMaxSec
+    );
+    const stillActive = await cancellableSleep(stepDelayMs, true, false);
+    if (!stillActive || !state.isRunning) return;
+
     const navRes = await chrome.tabs.sendMessage(state.tabId, {
       type: "SCROLL_OR_NEXT",
+      autoDismissPopups: state.settings.autoDismissPopups,
     });
 
     if (!state.isRunning || state.shouldStop) return;
+
+    if (navRes?.action === "blocked") {
+      const ok = await triggerVerificationWait(state.tabId, targetTab.name);
+      if (ok && state.isRunning && !state.shouldStop) {
+        setTimeout(() => runScrapeStep(idleRounds), 400);
+      }
+      return;
+    }
 
     if (navRes?.action === "scrolled") {
       const extraAdded = mergeLeadsIntoTab(navRes.leads || [], targetTab);
       if (extraAdded > 0) {
         state.statusText = `Collected ${targetTab.leads.length} / ${MAX_LEADS} leads in ${targetTab.name} (Page ${state.pageCount}).`;
         broadcastState();
-        enrichLinkedPages();
+        enrichLinkedPages(targetTab);
         setTimeout(() => runScrapeStep(0), 600);
       } else if (idleRounds < 2) {
         setTimeout(() => runScrapeStep(idleRounds + 1), 800);
@@ -753,7 +1031,7 @@ async function runScrapeStep(idleRounds = 0) {
       state.pageCount += 1;
       state.statusText = `Loading page ${state.pageCount}...`;
       broadcastState();
-      setTimeout(() => runScrapeStep(0), 1600);
+      setTimeout(() => runScrapeStep(0), 1800);
       return;
     }
 
@@ -769,7 +1047,7 @@ async function runScrapeStep(idleRounds = 0) {
       ? `Scanning linked sites for contacts (${targetTab.leads.length} leads)...`
       : `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
     broadcastState();
-    enrichLinkedPages();
+    enrichLinkedPages(targetTab);
   } catch {
     state.isRunning = false;
     state.errorText =
@@ -782,19 +1060,290 @@ async function runScrapeStep(idleRounds = 0) {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (
     state.isRunning &&
+    !state.batchActive &&
     !state.shouldStop &&
+    !state.isPaused &&
+    !state.verificationRequired &&
     tabId === state.tabId &&
     changeInfo.status === "complete"
   ) {
     setTimeout(() => {
-      if (state.isRunning && !state.shouldStop && state.tabId === tabId) {
+      if (
+        state.isRunning &&
+        !state.batchActive &&
+        !state.shouldStop &&
+        !state.isPaused &&
+        !state.verificationRequired &&
+        state.tabId === tabId
+      ) {
         runScrapeStep(0);
       }
     }, 1200);
   }
 });
 
-async function deliverLeadsToOutflow(leads, targetUrl) {
+async function executeOneBatchStep(jobState) {
+  const { targetTab, browserTabId } = jobState;
+  if (!browserTabId || state.shouldStop || targetTab.leads.length >= MAX_LEADS) {
+    jobState.done = true;
+    return;
+  }
+
+  // Automatically switch focus to this keyword tab inside the pinned window
+  await chrome.tabs.update(browserTabId, { active: true }).catch(() => {});
+  state.activeScrapeTabId = targetTab.id;
+  state.tabId = browserTabId;
+  state.pageCount = jobState.pageCount;
+
+  await waitWhilePausedOrVerifying(browserTabId, targetTab.name);
+  if (state.shouldStop) return;
+
+  await ensureContentScript(browserTabId);
+  const extractRes = await chrome.tabs.sendMessage(browserTabId, {
+    type: "EXTRACT_PAGE",
+    autoDismissPopups: state.settings.autoDismissPopups,
+  });
+
+  if (extractRes?.blocked) {
+    const resumed = await triggerVerificationWait(browserTabId, targetTab.name);
+    if (!resumed || state.shouldStop) return;
+    // Re-extract after verification clears
+    const retryRes = await chrome.tabs.sendMessage(browserTabId, {
+      type: "EXTRACT_PAGE",
+      autoDismissPopups: state.settings.autoDismissPopups,
+    });
+    mergeLeadsIntoTab(retryRes?.leads || [], targetTab);
+  } else {
+    mergeLeadsIntoTab(extractRes?.leads || [], targetTab);
+  }
+
+  state.statusText = `${targetTab.name} · Page ${jobState.pageCount} (${targetTab.leads.length} leads)`;
+  broadcastState();
+
+  if (
+    state.shouldStop ||
+    targetTab.leads.length >= MAX_LEADS ||
+    jobState.stepsDone + 1 >= jobState.maxSteps
+  ) {
+    jobState.done = true;
+    return;
+  }
+
+  // Advance to next scroll / next page so it's ready for the next turn
+  const navRes = await chrome.tabs.sendMessage(browserTabId, {
+    type: "SCROLL_OR_NEXT",
+    autoDismissPopups: state.settings.autoDismissPopups,
+  });
+
+  if (navRes?.action === "blocked") {
+    const resumed = await triggerVerificationWait(browserTabId, targetTab.name);
+    if (!resumed || state.shouldStop) return;
+  } else if (navRes?.action === "scrolled") {
+    const extraAdded = mergeLeadsIntoTab(navRes.leads || [], targetTab);
+    if (extraAdded > 0) {
+      jobState.idleRounds = 0;
+    } else {
+      jobState.idleRounds += 1;
+      if (jobState.idleRounds >= 2) {
+        jobState.done = true;
+      }
+    }
+    jobState.pageCount += 1;
+  } else if (navRes?.action === "clicked_next") {
+    jobState.pageCount += 1;
+    await cancellableSleep(1600, true, false);
+  } else if (navRes?.action === "navigating") {
+    jobState.pageCount += 1;
+    await waitForTabLoadComplete(browserTabId, 16000);
+    await cancellableSleep(1200, true, false);
+  } else {
+    jobState.done = true;
+  }
+
+  jobState.stepsDone += 1;
+  broadcastState();
+}
+
+async function runBatchSearchAndScrape(jobs, preferredWindowId = null) {
+  const seenUrls = new Set();
+  const uniqueJobs = [];
+  for (const job of jobs || []) {
+    const cleanUrl = (job?.url || "").trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) continue;
+    if (seenUrls.has(cleanUrl)) continue;
+    seenUrls.add(cleanUrl);
+    uniqueJobs.push({
+      url: cleanUrl,
+      tabName: (job.tabName || "Batch Leads").trim().slice(0, 36),
+    });
+  }
+
+  if (uniqueJobs.length === 0) return;
+
+  const pinnedWindowId = await resolveCurrentWindowId(preferredWindowId);
+  state.pinnedWindowId = pinnedWindowId || null;
+  state.batchActive = true;
+  state.isRunning = true;
+  state.isPaused = false;
+  state.shouldStop = false;
+  state.verificationRequired = false;
+  state.verificationTabId = null;
+  state.isEnriching = false;
+  state.errorText = "";
+  state.skippedBlocked = 0;
+
+  const maxPages = Math.max(1, Number(state.settings.maxPagesPerQuery) || 3);
+  const jobStates = [];
+  const touchedTabs = new Map();
+
+  for (const job of uniqueJobs) {
+    let targetTab = state.scrapeTabs.find(
+      (t) =>
+        t.name.toLowerCase() === job.tabName.toLowerCase() &&
+        (t.leads || []).length < MAX_LEADS
+    );
+    if (!targetTab) {
+      targetTab = {
+        id: crypto.randomUUID(),
+        name: job.tabName,
+        leads: [],
+      };
+      state.scrapeTabs.push(targetTab);
+    }
+    touchedTabs.set(targetTab.id, targetTab);
+    jobStates.push({
+      ...job,
+      targetTab,
+      browserTabId: null,
+      pageCount: 1,
+      stepsDone: 0,
+      maxSteps: maxPages,
+      idleRounds: 0,
+      done: false,
+    });
+  }
+
+  let totalStepsTaken = 0;
+  const cooldownEvery = Math.max(2, Number(state.settings.cooldownEveryPages) || 8);
+  const cooldownSec = Math.max(3, Number(state.settings.cooldownDurationSec) || 12);
+
+  try {
+    if (state.settings.scrapeOrder === "sequential") {
+      for (let i = 0; i < jobStates.length; i++) {
+        if (state.shouldStop) break;
+        const js = jobStates[i];
+        state.activeScrapeTabId = js.targetTab.id;
+        state.statusText = `[${i + 1}/${jobStates.length}] Opening ${js.targetTab.name}...`;
+        broadcastState();
+
+        const created = await chrome.tabs.create({
+          url: js.url,
+          active: true,
+          windowId: pinnedWindowId,
+        });
+        if (!created?.id) continue;
+        js.browserTabId = created.id;
+
+        await waitForTabLoadComplete(created.id, 22000);
+        const ready = await cancellableSleep(1300, true, false);
+        if (!ready) break;
+
+        while (!js.done && !state.shouldStop) {
+          await executeOneBatchStep(js);
+          totalStepsTaken += 1;
+          if (!js.done && !state.shouldStop) {
+            if (totalStepsTaken % cooldownEvery === 0) {
+              state.statusText = `Anti-spam cooldown (${cooldownSec}s)...`;
+              broadcastState();
+              await cancellableSleep(cooldownSec * 1000, true, false);
+            } else {
+              const delay = randomDelayMs(
+                state.settings.scrapeDelayMinSec,
+                state.settings.scrapeDelayMaxSec
+              );
+              await cancellableSleep(delay, true, false);
+            }
+          }
+        }
+      }
+    } else {
+      // DEFAULT: Round-Robin Interleaved across tabs inside the SAME window
+      while (!state.shouldStop && jobStates.some((j) => !j.done)) {
+        for (let i = 0; i < jobStates.length; i++) {
+          if (state.shouldStop) break;
+          const js = jobStates[i];
+          if (js.done) continue;
+
+          if (!js.browserTabId) {
+            state.activeScrapeTabId = js.targetTab.id;
+            state.statusText = `[${i + 1}/${jobStates.length}] Opening ${js.targetTab.name}...`;
+            broadcastState();
+
+            const created = await chrome.tabs.create({
+              url: js.url,
+              active: true,
+              windowId: pinnedWindowId,
+            });
+            if (!created?.id) {
+              js.done = true;
+              continue;
+            }
+            js.browserTabId = created.id;
+            await waitForTabLoadComplete(created.id, 22000);
+            const loadedWait = await cancellableSleep(1300, true, false);
+            if (!loadedWait) break;
+          }
+
+          await executeOneBatchStep(js);
+          totalStepsTaken += 1;
+
+          if (state.shouldStop) break;
+
+          // Anti-spam cooldown / randomized human delay before switching to next keyword tab
+          if (jobStates.some((j) => !j.done)) {
+            if (totalStepsTaken % cooldownEvery === 0) {
+              state.statusText = `Anti-spam cooldown (${cooldownSec}s) before next tab...`;
+              broadcastState();
+              await cancellableSleep(cooldownSec * 1000, true, false);
+            } else {
+              const delay = randomDelayMs(
+                state.settings.scrapeDelayMinSec,
+                state.settings.scrapeDelayMaxSec
+              );
+              await cancellableSleep(delay, true, false);
+            }
+          }
+        }
+      }
+    }
+
+    // Enrich collected links across touched tabs if enabled
+    if (!state.shouldStop && state.scanLinkedPages) {
+      for (const t of touchedTabs.values()) {
+        if (state.shouldStop) break;
+        state.statusText = `Scanning sites in ${t.name}...`;
+        broadcastState();
+        await enrichLinkedPages(t);
+      }
+    }
+  } finally {
+    state.batchActive = false;
+    state.isRunning = false;
+    state.isPaused = false;
+    state.verificationRequired = false;
+    state.verificationTabId = null;
+    if (!state.shouldStop) {
+      const totalCollected = Array.from(touchedTabs.values()).reduce(
+        (sum, t) => sum + (t.leads || []).length,
+        0
+      );
+      state.statusText = `Batch complete. ${totalCollected} leads across ${touchedTabs.size} tab(s).`;
+    }
+    broadcastState();
+  }
+}
+
+async function deliverLeadsToOutflow(leads, targetUrl, preferredWindowId = null) {
   const cleanTarget = (targetUrl || state.outflowUrl || DEFAULT_OUTFLOW_URL).replace(
     /\/$/,
     ""
@@ -810,10 +1359,11 @@ async function deliverLeadsToOutflow(leads, targetUrl) {
     throw new Error("Invalid Outflow App URL.");
   }
 
-  const allTabs = await chrome.tabs.query({});
+  const windowId = await resolveCurrentWindowId(preferredWindowId);
+  const windowTabs = await chrome.tabs.query(windowId ? { windowId } : {});
   const existingTab =
-    allTabs.find((t) => t.url && t.url.startsWith(originPrefix)) ||
-    allTabs.find((t) => t.url && t.url.includes("outfloww.netlify.app"));
+    windowTabs.find((t) => t.url && t.url.startsWith(originPrefix)) ||
+    windowTabs.find((t) => t.url && t.url.includes("outfloww.netlify.app"));
 
   const injectLeads = (tabId, batch) =>
     chrome.scripting.executeScript({
@@ -832,14 +1382,15 @@ async function deliverLeadsToOutflow(leads, targetUrl) {
 
   if (existingTab?.id) {
     await chrome.tabs.update(existingTab.id, { active: true });
-    if (existingTab.windowId) {
-      await chrome.windows.update(existingTab.windowId, { focused: true });
-    }
     await injectLeads(existingTab.id, leads);
     return;
   }
 
-  const created = await chrome.tabs.create({ url: cleanTarget });
+  const created = await chrome.tabs.create({
+    url: cleanTarget,
+    active: true,
+    windowId,
+  });
   if (!created?.id) return;
 
   const onLoaded = (tabId, changeInfo) => {
@@ -854,7 +1405,7 @@ async function deliverLeadsToOutflow(leads, targetUrl) {
 }
 
 /* ===========================
-   OUTREACH ENGINE (WHATSAPP & EMAIL)
+   OUTREACH ENGINE (STRICT SAME-WINDOW + NEVER DUPLICATE)
    =========================== */
 
 function normalizePhoneForWhatsApp(rawPhone, defaultCountryCode = "+91") {
@@ -897,90 +1448,110 @@ function renderTemplateMessage(template, lead) {
     .replace(/\{\{\s*number\s*\}\}/gi, (lead.number || "").trim());
 }
 
-async function focusTabAndWindow(tab) {
+async function focusTabInPinnedWindow(tab, pinnedWindowId) {
   if (!tab?.id) return;
   try {
     await chrome.tabs.update(tab.id, { active: true });
-    if (tab.windowId) {
-      await chrome.windows.update(tab.windowId, { focused: true });
+    if (pinnedWindowId && tab.windowId === pinnedWindowId) {
+      await chrome.windows.update(pinnedWindowId, { focused: true }).catch(() => {});
     }
   } catch {
-    // ignore focus errors
+    // ignore
   }
 }
 
-async function findOrCreateWhatsAppTab() {
-  // 1. Prefer previously used WhatsApp tab if still open
-  if (outreach.waTabId) {
-    try {
-      const existing = await chrome.tabs.get(outreach.waTabId);
-      if (existing?.id && existing.url?.includes("web.whatsapp.com")) {
-        await focusTabAndWindow(existing);
-        return existing;
-      }
-    } catch {
-      outreach.waTabId = null;
-    }
+function scoreMatchedTab(tab, preferredTabId, isPreferredUrlFn) {
+  let score = 0;
+  if (tab.active) score += 100;
+  if (preferredTabId && tab.id === preferredTabId) score += 50;
+  if (tab.status === "complete") score += 30;
+  if (!tab.discarded) score += 20;
+  if (isPreferredUrlFn(tab.url || "")) score += 15;
+  return score;
+}
+
+async function findOrCreateWhatsAppTab(pinnedWindowId) {
+  // Strictly stay in pinnedWindowId and prioritize the active loaded tab
+  const tabs = await chrome.tabs.query({
+    url: "https://web.whatsapp.com/*",
+    ...(pinnedWindowId ? { windowId: pinnedWindowId } : {}),
+  });
+
+  const validTabs = tabs.filter((t) => t?.id);
+  if (validTabs.length > 0) {
+    validTabs.sort(
+      (a, b) =>
+        scoreMatchedTab(
+          b,
+          outreach.waTabId,
+          (url) => !url.includes("/send?")
+        ) -
+        scoreMatchedTab(
+          a,
+          outreach.waTabId,
+          (url) => !url.includes("/send?")
+        )
+    );
+    const chosen = validTabs[0];
+    outreach.waTabId = chosen.id;
+    await focusTabInPinnedWindow(chosen, pinnedWindowId);
+    return chosen;
   }
 
-  // 2. Otherwise reuse any open web.whatsapp.com tab (never close or replace other tabs)
-  const tabs = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
-  if (tabs.length > 0 && tabs[0].id) {
-    outreach.waTabId = tabs[0].id;
-    await focusTabAndWindow(tabs[0]);
-    return tabs[0];
-  }
-
-  // 3. Otherwise open ONE new foreground WhatsApp Web tab
   const created = await chrome.tabs.create({
     url: "https://web.whatsapp.com",
     active: true,
+    windowId: pinnedWindowId,
   });
   outreach.waTabId = created.id || null;
   if (created?.id) {
-    if (created.windowId) {
-      await chrome.windows.update(created.windowId, { focused: true }).catch(() => {});
-    }
     await waitForTabLoadComplete(created.id, 25000);
   }
   return created;
 }
 
-async function findOrCreateGmailTab() {
-  // 1. Prefer previously used Gmail tab if still open
-  if (outreach.gmailTabId) {
-    try {
-      const existing = await chrome.tabs.get(outreach.gmailTabId);
-      if (existing?.id && existing.url?.includes("mail.google.com/mail")) {
-        await focusTabAndWindow(existing);
-        return existing;
-      }
-    } catch {
-      outreach.gmailTabId = null;
-    }
-  }
+async function findOrCreateGmailTab(pinnedWindowId) {
+  const tabs = await chrome.tabs.query({
+    url: "https://mail.google.com/*",
+    ...(pinnedWindowId ? { windowId: pinnedWindowId } : {}),
+  });
 
-  // 2. Otherwise reuse an already-open standard Gmail inbox/mail tab (avoid draft popup URLs)
-  const tabs = await chrome.tabs.query({ url: "https://mail.google.com/mail/*" });
-  const inboxTab = tabs.find(
-    (t) => t.id && t.url && !t.url.includes("view=cm") && !t.url.includes("tf=cm")
+  const validTabs = tabs.filter(
+    (t) =>
+      t?.id &&
+      t.url &&
+      !t.url.includes("accounts.google.com") &&
+      !t.url.includes("view=cm") &&
+      !t.url.includes("tf=cm")
   );
-  if (inboxTab?.id) {
-    outreach.gmailTabId = inboxTab.id;
-    await focusTabAndWindow(inboxTab);
-    return inboxTab;
+
+  if (validTabs.length > 0) {
+    validTabs.sort(
+      (a, b) =>
+        scoreMatchedTab(
+          b,
+          outreach.gmailTabId,
+          (url) => url.includes("/mail/")
+        ) -
+        scoreMatchedTab(
+          a,
+          outreach.gmailTabId,
+          (url) => url.includes("/mail/")
+        )
+    );
+    const chosen = validTabs[0];
+    outreach.gmailTabId = chosen.id;
+    await focusTabInPinnedWindow(chosen, pinnedWindowId);
+    return chosen;
   }
 
-  // 3. Otherwise open ONE new foreground Gmail tab
   const created = await chrome.tabs.create({
     url: "https://mail.google.com/mail/u/0/#inbox",
     active: true,
+    windowId: pinnedWindowId,
   });
   outreach.gmailTabId = created.id || null;
   if (created?.id) {
-    if (created.windowId) {
-      await chrome.windows.update(created.windowId, { focused: true }).catch(() => {});
-    }
     await waitForTabLoadComplete(created.id, 25000);
   }
   return created;
@@ -1025,128 +1596,383 @@ function waitForTabLoadComplete(tabId, timeoutMs = 25000) {
 
 async function ensureWhatsAppScript(tabId) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "PING_WA" });
+    const ping = await chrome.tabs.sendMessage(tabId, { type: "PING_WA" });
+    if (ping?.ok) return { ok: true };
   } catch {
+    // Inject below
+  }
+  try {
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ["whatsapp.js"],
     });
+    await sleep(150);
+    const ping2 = await chrome.tabs.sendMessage(tabId, { type: "PING_WA" });
+    return ping2?.ok
+      ? { ok: true }
+      : { ok: false, error: "WhatsApp listener did not respond after injection" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || "Failed to attach script to WhatsApp tab",
+    };
   }
 }
 
 async function ensureGmailScript(tabId) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "PING_GMAIL" });
+    const ping = await chrome.tabs.sendMessage(tabId, { type: "PING_GMAIL" });
+    if (ping?.ok) return { ok: true };
   } catch {
+    // Inject below
+  }
+  try {
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ["gmail.js"],
     });
+    await sleep(150);
+    const ping2 = await chrome.tabs.sendMessage(tabId, { type: "PING_GMAIL" });
+    return ping2?.ok
+      ? { ok: true }
+      : { ok: false, error: "Gmail listener did not respond after injection" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || "Failed to attach script to Gmail tab",
+    };
+  }
+}
+
+async function probeWhatsAppDomDirect(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const bodyText = (document.body?.innerText || "").toLowerCase();
+        const hasQr = Boolean(
+          document.querySelector(
+            'canvas[aria-label*="Scan" i], [data-testid="qrcode"]'
+          )
+        );
+        const hasLock =
+          bodyText.includes("enter passcode") ||
+          bodyText.includes("whatsapp is locked") ||
+          Boolean(document.querySelector('#app input[type="password"]'));
+        const hasWorkspace = Boolean(
+          document.querySelector(
+            '#pane-side, #side, #main, [data-testid="chat-list"], [data-testid="chatlist-header"], button[aria-label*="New chat" i], div[role="grid"]'
+          )
+        );
+        return {
+          url: window.location.href,
+          hasQr,
+          hasLock,
+          hasWorkspace,
+          rateLimited:
+            bodyText.includes("unusual activity") ||
+            bodyText.includes("your account is restricted"),
+        };
+      },
+    });
+    return results?.[0]?.result || null;
+  } catch (err) {
+    return { probeError: err?.message || "DOM probe failed" };
+  }
+}
+
+async function probeGmailDomDirect(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const bodyText = (document.body?.innerText || "").toLowerCase();
+        const url = window.location.href;
+        const needsLogin =
+          url.includes("accounts.google.com") ||
+          bodyText.includes("sign in to continue to gmail") ||
+          Boolean(document.querySelector('input[type="password"]'));
+        const hasWorkspace = Boolean(
+          document.querySelector(
+            '[gh="cm"], .T-I.T-I-KE.L3, div[role="main"], input[aria-label*="Search mail" i], div[role="navigation"]'
+          )
+        );
+        return { url, needsLogin, hasWorkspace };
+      },
+    });
+    return results?.[0]?.result || null;
+  } catch (err) {
+    return { probeError: err?.message || "DOM probe failed" };
   }
 }
 
 async function waitForWhatsAppReady(waTabId, prepLog) {
+  let lastReason = "WhatsApp Web did not finish loading.";
+
   for (let i = 0; i < 60; i++) {
-    if (outreach.stopRequested) return false;
-    try {
-      await ensureWhatsAppScript(waTabId);
-      const status = await chrome.tabs.sendMessage(waTabId, {
-        type: "CHECK_WA_READY",
-      });
-      if (status?.ready) return true;
-      if (status?.rateLimited) {
-        prepLog.status = "error";
-        prepLog.text = "WhatsApp rate limit detected — paused";
-        broadcastOutreachState();
-        return false;
+    if (outreach.stopRequested) return { ready: false, reason: "Stopped by user." };
+    while (outreach.isPaused && !outreach.stopRequested) {
+      await sleep(300);
+    }
+    if (outreach.stopRequested) return { ready: false, reason: "Stopped by user." };
+
+    const tabInfo = await chrome.tabs.get(waTabId).catch(() => null);
+    if (!tabInfo) {
+      return { ready: false, reason: "WhatsApp tab was closed." };
+    }
+
+    // Wake suspended tab gently by focusing without reloading
+    if (tabInfo.discarded) {
+      await chrome.tabs.update(waTabId, { active: true }).catch(() => {});
+      await sleep(900);
+    }
+
+    const attached = await ensureWhatsAppScript(waTabId);
+    if (attached.ok) {
+      try {
+        const status = await chrome.tabs.sendMessage(waTabId, {
+          type: "CHECK_WA_READY",
+        });
+        if (status?.ready) return { ready: true };
+
+        if (status?.rateLimited) {
+          return {
+            ready: false,
+            reason: "WhatsApp rate limit notice detected.",
+          };
+        }
+        if (status?.locked) {
+          lastReason = "WhatsApp App Lock passcode screen is active.";
+          prepLog.text = "unlock WhatsApp App Lock in open tab...";
+          outreach.statusText = "Unlock WhatsApp App Lock in the open tab...";
+          broadcastOutreachState();
+        } else if (status?.needsLogin) {
+          lastReason = "WhatsApp QR login scan required.";
+          prepLog.text = "waiting for WhatsApp QR login in open tab...";
+          outreach.statusText = "Scan QR code in the open WhatsApp tab...";
+          broadcastOutreachState();
+        } else {
+          lastReason = status?.detail || "Waiting for WhatsApp workspace elements.";
+          if (i >= 4) {
+            prepLog.text = `waiting for WhatsApp (${lastReason.toLowerCase()})...`;
+            outreach.statusText = `WhatsApp: ${lastReason}`;
+            broadcastOutreachState();
+          }
+        }
+      } catch (err) {
+        lastReason = err?.message || "WhatsApp messaging interrupted.";
       }
-      if (status?.needsLogin) {
+    } else {
+      const direct = await probeWhatsAppDomDirect(waTabId);
+      if (direct?.probeError) {
+        lastReason = direct.probeError;
+      } else if (direct?.hasQr) {
+        lastReason = "WhatsApp QR login scan required.";
         prepLog.text = "waiting for WhatsApp QR login in open tab...";
         outreach.statusText = "Scan QR code in the open WhatsApp tab...";
         broadcastOutreachState();
+      } else if (direct?.hasLock) {
+        lastReason = "WhatsApp App Lock passcode screen is active.";
+        prepLog.text = "unlock WhatsApp App Lock in open tab...";
+        broadcastOutreachState();
+      } else {
+        lastReason = attached.error || "Unable to connect to WhatsApp tab.";
       }
-    } catch {
-      // Wait for page script initialization
     }
-    await sleep(1000);
+
+    await sleep(900);
   }
-  return false;
+
+  return { ready: false, reason: lastReason };
 }
 
 async function waitForGmailReady(gmailTabId, prepLog) {
-  for (let i = 0; i < 60; i++) {
-    if (outreach.stopRequested) return false;
-    try {
-      await ensureGmailScript(gmailTabId);
-      const status = await chrome.tabs.sendMessage(gmailTabId, {
-        type: "CHECK_GMAIL_READY",
-      });
-      if (status?.ready) return true;
-      if (status?.needsLogin) {
+  let lastReason = "Gmail did not finish loading.";
+
+  for (let i = 0; i < 45; i++) {
+    if (outreach.stopRequested) return { ready: false, reason: "Stopped by user." };
+    while (outreach.isPaused && !outreach.stopRequested) {
+      await sleep(300);
+    }
+    if (outreach.stopRequested) return { ready: false, reason: "Stopped by user." };
+
+    const tabInfo = await chrome.tabs.get(gmailTabId).catch(() => null);
+    if (!tabInfo) {
+      return { ready: false, reason: "Gmail tab was closed." };
+    }
+
+    if (tabInfo.discarded) {
+      await chrome.tabs.update(gmailTabId, { active: true }).catch(() => {});
+      await sleep(900);
+    }
+
+    const attached = await ensureGmailScript(gmailTabId);
+    if (attached.ok) {
+      try {
+        const status = await chrome.tabs.sendMessage(gmailTabId, {
+          type: "CHECK_GMAIL_READY",
+        });
+        if (status?.ready) return { ready: true };
+
+        if (status?.needsLogin) {
+          lastReason = "Google sign-in required in Gmail tab.";
+          prepLog.text = "waiting for Gmail sign-in in open tab...";
+          outreach.statusText = "Please sign in to Gmail in the open tab...";
+          broadcastOutreachState();
+        } else {
+          lastReason = status?.detail || "Waiting for Gmail inbox elements.";
+          if (i >= 4) {
+            prepLog.text = `waiting for Gmail (${lastReason.toLowerCase()})...`;
+            outreach.statusText = `Gmail: ${lastReason}`;
+            broadcastOutreachState();
+          }
+        }
+      } catch (err) {
+        lastReason = err?.message || "Gmail messaging interrupted.";
+      }
+    } else {
+      const direct = await probeGmailDomDirect(gmailTabId);
+      if (direct?.probeError) {
+        lastReason = direct.probeError;
+      } else if (direct?.needsLogin) {
+        lastReason = "Google sign-in required in Gmail tab.";
         prepLog.text = "waiting for Gmail sign-in in open tab...";
         outreach.statusText = "Please sign in to Gmail in the open tab...";
         broadcastOutreachState();
+      } else {
+        lastReason = attached.error || "Unable to connect to Gmail tab.";
       }
-    } catch {
-      // Wait for page script initialization
     }
-    await sleep(1000);
+
+    await sleep(900);
   }
-  return false;
+
+  return { ready: false, reason: lastReason };
 }
 
-async function openAndVerifyLeadChat(waTabId, normalizedPhone) {
-  await ensureWhatsAppScript(waTabId);
+async function openAndVerifyLeadChat(waTabId, normalizedPhone, contactName = "") {
+  const attached = await ensureWhatsAppScript(waTabId);
+  if (!attached.ok) {
+    return { status: "unable_to_open", error: attached.error };
+  }
 
-  const newUiRes = await chrome.tabs.sendMessage(waTabId, {
+  const sendPromise = chrome.tabs.sendMessage(waTabId, {
     type: "OPEN_WA_CHAT_NEW_UI",
     digits: normalizedPhone,
+    name: contactName || "",
   });
 
-  if (
-    newUiRes?.status === "opened" ||
-    newUiRes?.status === "not_on_whatsapp" ||
-    newUiRes?.status === "rate_limited"
-  ) {
-    return newUiRes.status;
-  }
+  const timeoutPromise = sleep(20000).then(() => ({
+    status: "unable_to_open",
+    error: "Timed out opening WhatsApp chat in search",
+  }));
 
-  // Fallback only if New Chat UI wasn't reachable — stays in the same visible tab
-  await chrome.tabs.update(waTabId, {
-    url: `https://web.whatsapp.com/send?phone=${encodeURIComponent(
-      normalizedPhone
-    )}`,
-    active: true,
-  });
-  await waitForTabLoadComplete(waTabId, 25000);
-  await sleep(1500);
-  await ensureWhatsAppScript(waTabId);
+  const newUiRes = await Promise.race([sendPromise, timeoutPromise]);
 
-  const navRes = await chrome.tabs.sendMessage(waTabId, {
-    type: "WAIT_WA_NAV_READY",
-  });
-  return navRes?.status || "timeout";
+  // Never force a full-page tab reload between contacts; return structured in-SPA outcome directly
+  return newUiRes || { status: "unable_to_open", error: "No response from WhatsApp tab" };
 }
 
-// Outreach Execution Loop: Visible Single-Tab WhatsApp & Gmail (Continues on error!)
-async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
+function deduplicateOutreachQueue(contacts, platform) {
+  const seenKeys = new Set();
+  const deduped = [];
+  let dupSkipped = 0;
+
+  for (const contact of contacts || []) {
+    const key =
+      platform === "whatsapp"
+        ? normalizePhoneTailKey(contact.number)
+        : normalizeEmailKey(contact.email);
+
+    if (key) {
+      if (seenKeys.has(key)) {
+        dupSkipped += 1;
+        continue;
+      }
+      seenKeys.add(key);
+    }
+    deduped.push(contact);
+  }
+  return { deduped, dupSkipped };
+}
+
+function wasAlreadySent(platform, contactKey, msgHash) {
+  if (!contactKey) return null;
+  for (const rec of outreach.sentHistory) {
+    if (rec.channel !== platform || rec.contactKey !== contactKey) continue;
+    if (rec.msgHash === msgHash) return "exact_duplicate";
+    if (state.settings.skipAlreadyContacted) return "already_contacted";
+  }
+  return null;
+}
+
+function recordSentSuccess(platform, contactKey, msgHash) {
+  if (!contactKey) return;
+  const today = getTodayStr();
+  if (outreach.dailySentDate !== today) {
+    outreach.dailySentDate = today;
+    outreach.dailySentCount = 0;
+  }
+  outreach.dailySentCount += 1;
+  outreach.sentHistory.push({
+    channel: platform,
+    contactKey,
+    msgHash,
+    date: today,
+  });
+  if (outreach.sentHistory.length > 3000) {
+    outreach.sentHistory = outreach.sentHistory.slice(-3000);
+  }
+}
+
+async function runUnifiedOutreachLoop(
+  rawContacts,
+  platform,
+  subject,
+  message,
+  preferredWindowId = null
+) {
   if (outreach.loopActive) return;
+
+  const pinnedWindowId = await resolveCurrentWindowId(preferredWindowId);
+  const { deduped, dupSkipped } = deduplicateOutreachQueue(rawContacts, platform);
+
+  outreach.pinnedWindowId = pinnedWindowId || null;
   outreach.loopActive = true;
   outreach.stopRequested = false;
+  outreach.isPaused = false;
   outreach.status = "running";
   outreach.platform = platform;
   outreach.subject = subject;
   outreach.message = message;
-  outreach.contacts = contacts;
+  outreach.contacts = deduped;
   outreach.errorText = "";
+
+  const today = getTodayStr();
+  if (outreach.dailySentDate !== today) {
+    outreach.dailySentDate = today;
+    outreach.dailySentCount = 0;
+  }
 
   let sentCount = 0;
   let errorCount = 0;
+  let skippedCount = dupSkipped;
+
+  if (dupSkipped > 0) {
+    outreach.logs.unshift({
+      id: crypto.randomUUID(),
+      leadId: "",
+      target: "dedupe",
+      platform,
+      status: "queued",
+      text: `removed ${dupSkipped} duplicate contact(s) from queue`,
+      timestamp: new Date().toLocaleTimeString(),
+    });
+  }
 
   try {
     let activeTab = null;
 
-    // 1. Open or focus ONE visible tab for outreach & wait until fully loaded
     const prepLog = {
       id: crypto.randomUUID(),
       leadId: "",
@@ -1155,8 +1981,8 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
       status: "sending",
       text:
         platform === "whatsapp"
-          ? "opening WhatsApp tab..."
-          : "opening email tab...",
+          ? "opening WhatsApp tab in current window..."
+          : "opening email tab in current window...",
       timestamp: new Date().toLocaleTimeString(),
     };
     outreach.logs.unshift(prepLog);
@@ -1164,7 +1990,7 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
     broadcastOutreachState();
 
     if (platform === "whatsapp") {
-      activeTab = await findOrCreateWhatsAppTab();
+      activeTab = await findOrCreateWhatsAppTab(pinnedWindowId);
       if (!activeTab?.id) {
         prepLog.status = "error";
         prepLog.text = "send error: could not open WhatsApp tab";
@@ -1173,16 +1999,16 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
         return;
       }
 
-      prepLog.text = "waiting for WhatsApp tab to load...";
-      outreach.statusText = "Waiting for WhatsApp Web to load...";
+      prepLog.text = "checking WhatsApp tab readiness...";
+      outreach.statusText = "Checking WhatsApp Web readiness...";
       broadcastOutreachState();
 
       const waReady = await waitForWhatsAppReady(activeTab.id, prepLog);
-      if (!waReady) {
+      if (!waReady?.ready) {
         if (!outreach.stopRequested) {
           prepLog.status = "error";
-          prepLog.text = "send error: WhatsApp Web did not become ready";
-          outreach.errorText = "WhatsApp Web did not finish loading.";
+          prepLog.text = `send error: ${waReady?.reason || "WhatsApp Web did not become ready"}`;
+          outreach.errorText = waReady?.reason || "WhatsApp Web did not finish loading.";
           broadcastOutreachState();
         }
         return;
@@ -1193,7 +2019,7 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
       prepLog.timestamp = new Date().toLocaleTimeString();
       broadcastOutreachState();
     } else {
-      activeTab = await findOrCreateGmailTab();
+      activeTab = await findOrCreateGmailTab(pinnedWindowId);
       if (!activeTab?.id) {
         prepLog.status = "error";
         prepLog.text = "send error: could not open email tab";
@@ -1202,16 +2028,16 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
         return;
       }
 
-      prepLog.text = "waiting for email tab to finish loading...";
-      outreach.statusText = "Waiting for Gmail to finish loading...";
+      prepLog.text = "checking email tab readiness...";
+      outreach.statusText = "Checking Gmail readiness...";
       broadcastOutreachState();
 
       const gmailReady = await waitForGmailReady(activeTab.id, prepLog);
-      if (!gmailReady) {
+      if (!gmailReady?.ready) {
         if (!outreach.stopRequested) {
           prepLog.status = "error";
-          prepLog.text = "send error: Gmail Compose button not ready";
-          outreach.errorText = "Gmail did not finish loading.";
+          prepLog.text = `send error: ${gmailReady?.reason || "Gmail inbox not ready"}`;
+          outreach.errorText = gmailReady?.reason || "Gmail did not finish loading.";
           broadcastOutreachState();
         }
         return;
@@ -1223,17 +2049,65 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
       broadcastOutreachState();
     }
 
-    // 2. Process each contact inside that single visible tab
-    for (let i = 0; i < contacts.length; i++) {
+    const dailyCap = Math.max(1, Number(state.settings.outreachDailyCap) || 80);
+    const countryCode = state.settings.defaultCountryCode || "+91";
+
+    for (let i = 0; i < deduped.length; i++) {
+      while (outreach.isPaused && !outreach.stopRequested) {
+        await sleep(300);
+      }
       if (outreach.stopRequested) break;
 
-      const contact = contacts[i];
+      if (outreach.dailySentCount >= dailyCap) {
+        outreach.logs.unshift({
+          id: crypto.randomUUID(),
+          leadId: "",
+          target: "cap",
+          platform,
+          status: "error",
+          text: `stopped: reached daily cap (${dailyCap})`,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+        outreach.statusText = `Daily send cap (${dailyCap}) reached.`;
+        broadcastOutreachState();
+        break;
+      }
+
+      const contact = deduped[i];
       const targetIdentifier =
         platform === "whatsapp" ? contact.number : contact.email;
       const displayName = contact.name || targetIdentifier || `Contact ${i + 1}`;
+      const renderedSub = renderTemplateMessage(subject, contact);
+      const renderedMsg = renderTemplateMessage(message, contact);
+      const msgHash = simpleHash(
+        platform === "email" ? `${renderedSub}\n${renderedMsg}` : renderedMsg
+      );
 
-      // Keep working tab visible in foreground (never silently hidden in background)
-      await focusTabAndWindow(activeTab);
+      // Strict pre-send duplicate & contacted check
+      const contactKey =
+        platform === "whatsapp"
+          ? normalizePhoneTailKey(contact.number)
+          : normalizeEmailKey(contact.email);
+      const dupReason = wasAlreadySent(platform, contactKey, msgHash);
+      if (dupReason) {
+        skippedCount += 1;
+        outreach.logs.unshift({
+          id: crypto.randomUUID(),
+          leadId: contact.id || "",
+          target: targetIdentifier || displayName,
+          platform,
+          status: "queued",
+          text:
+            dupReason === "exact_duplicate"
+              ? `skipped duplicate: already sent this message to ${targetIdentifier || displayName}`
+              : `skipped: already contacted ${targetIdentifier || displayName}`,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+        broadcastOutreachState();
+        continue;
+      }
+
+      await focusTabInPinnedWindow(activeTab, pinnedWindowId);
 
       const logEntry = {
         id: crypto.randomUUID(),
@@ -1257,21 +2131,26 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
 
       if (platform === "whatsapp") {
         const rawPhone = (contact.number || "").trim();
-        const normalized = normalizePhoneForWhatsApp(rawPhone, "+91");
+        const normalized = normalizePhoneForWhatsApp(rawPhone, countryCode);
 
-        // Missing or invalid phone: log error and DO NOT STOP, proceed to next!
         if (!normalized || normalized.length < 8) {
           logEntry.status = "error";
           logEntry.text = `send error: ${displayName} phone not available`;
           logEntry.timestamp = new Date().toLocaleTimeString();
           errorCount += 1;
           broadcastOutreachState();
-          await sleep(800);
+          await cancellableSleep(700, true, true);
           continue;
         }
 
         try {
-          const chatStatus = await openAndVerifyLeadChat(activeTab.id, normalized);
+          const chatRes = await openAndVerifyLeadChat(
+            activeTab.id,
+            normalized,
+            contact.name || ""
+          );
+          const chatStatus =
+            typeof chatRes === "string" ? chatRes : chatRes?.status;
 
           if (chatStatus === "not_on_whatsapp") {
             logEntry.status = "error";
@@ -1279,17 +2158,25 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
             logEntry.timestamp = new Date().toLocaleTimeString();
             errorCount += 1;
             broadcastOutreachState();
-            await sleep(1000);
+            await cancellableSleep(900, true, true);
             continue;
+          }
+
+          if (chatStatus === "rate_limited") {
+            logEntry.status = "error";
+            logEntry.text = "paused: WhatsApp rate limit warning detected";
+            outreach.statusText = logEntry.text;
+            broadcastOutreachState();
+            break;
           }
 
           if (chatStatus !== "opened") {
             logEntry.status = "error";
-            logEntry.text = `send error: ${displayName} could not open chat`;
+            logEntry.text = `send error: ${displayName} ${chatRes?.error || "could not open chat via search"}`;
             logEntry.timestamp = new Date().toLocaleTimeString();
             errorCount += 1;
             broadcastOutreachState();
-            await sleep(1000);
+            await cancellableSleep(900, true, true);
             continue;
           }
 
@@ -1297,17 +2184,29 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
           outreach.statusText = logEntry.text;
           broadcastOutreachState();
 
-          const renderedMsg = renderTemplateMessage(message, contact);
           const sendRes = await chrome.tabs.sendMessage(activeTab.id, {
             type: "SEND_WA_MESSAGE",
             text: renderedMsg,
+            digits: normalized,
           });
+
+          if (sendRes?.duplicate) {
+            logEntry.status = "queued";
+            logEntry.text = `skipped duplicate: same message already in ${contact.number || displayName} chat`;
+            logEntry.timestamp = new Date().toLocaleTimeString();
+            skippedCount += 1;
+            recordSentSuccess("whatsapp", contactKey, msgHash);
+            broadcastOutreachState();
+            await cancellableSleep(1200, true, true);
+            continue;
+          }
 
           if (sendRes?.ok) {
             logEntry.status = "sent";
             logEntry.text = `sent to ${contact.number || displayName}`;
             logEntry.timestamp = new Date().toLocaleTimeString();
             sentCount += 1;
+            recordSentSuccess("whatsapp", contactKey, msgHash);
             broadcastOutreachState();
             syncOutreachUpdatesToOutflowTabs([
               {
@@ -1318,7 +2217,7 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
             ]);
           } else {
             logEntry.status = "error";
-            logEntry.text = `send error: ${displayName} send failed`;
+            logEntry.text = `send error: ${displayName} ${sendRes?.error || "send failed"}`;
             logEntry.timestamp = new Date().toLocaleTimeString();
             errorCount += 1;
             broadcastOutreachState();
@@ -1330,27 +2229,20 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
           errorCount += 1;
           broadcastOutreachState();
         }
-
-        await sleep(3200);
       } else {
-        // --- EMAIL OUTREACH VIA GMAIL COMPOSE UI IN SAME VISIBLE TAB ---
         const emailAddr = (contact.email || "").trim();
 
-        // Missing or invalid email: log error and DO NOT STOP, proceed to next!
         if (!emailAddr || !emailAddr.includes("@")) {
           logEntry.status = "error";
           logEntry.text = `send error: ${displayName} email not available`;
           logEntry.timestamp = new Date().toLocaleTimeString();
           errorCount += 1;
           broadcastOutreachState();
-          await sleep(800);
+          await cancellableSleep(700, true, true);
           continue;
         }
 
         try {
-          const renderedSub = renderTemplateMessage(subject, contact);
-          const renderedMsg = renderTemplateMessage(message, contact);
-
           logEntry.text = `drafting email for ${emailAddr}...`;
           outreach.statusText = logEntry.text;
           broadcastOutreachState();
@@ -1373,6 +2265,7 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
             logEntry.text = `sent to ${emailAddr}`;
             logEntry.timestamp = new Date().toLocaleTimeString();
             sentCount += 1;
+            recordSentSuccess("email", contactKey, msgHash);
             broadcastOutreachState();
             syncOutreachUpdatesToOutflowTabs([
               {
@@ -1396,18 +2289,26 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
           errorCount += 1;
           broadcastOutreachState();
         }
+      }
 
-        await sleep(2500);
+      if (i < deduped.length - 1 && !outreach.stopRequested) {
+        const delayMs = randomDelayMs(
+          state.settings.outreachDelayMinSec,
+          state.settings.outreachDelayMaxSec
+        );
+        await cancellableSleep(delayMs, true, true);
       }
     }
   } finally {
     outreach.loopActive = false;
+    outreach.isPaused = false;
     outreach.activeLeadName = "";
     outreach.status = outreach.stopRequested ? "stopped" : "completed";
     outreach.statusText = outreach.stopRequested
-      ? `Outreach stopped. (${sentCount} sent, ${errorCount} errors)`
-      : `Outreach completed. (${sentCount} sent, ${errorCount} errors)`;
+      ? `Outreach stopped. (${sentCount} sent, ${skippedCount} skipped, ${errorCount} errors)`
+      : `Outreach completed. (${sentCount} sent, ${skippedCount} skipped, ${errorCount} errors)`;
     outreach.stats.sent += sentCount;
+    outreach.stats.skipped += skippedCount;
     outreach.stats.errors += errorCount;
     broadcastOutreachState();
   }
@@ -1417,10 +2318,52 @@ async function runUnifiedOutreachLoop(contacts, platform, subject, message) {
    MESSAGE DISPATCHER
    =========================== */
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return;
+  const senderWinId = sender?.tab?.windowId || null;
 
-  // --- SCRAPER & TABS & LISTS MESSAGES ---
+  if (msg.type === "GET_OVERLAY_STATE") {
+    ensureStorageLoaded().then(() => sendResponse(buildOverlayPayload()));
+    return true;
+  }
+
+  if (msg.type === "PAUSE_TASK") {
+    const mode = msg.mode || (outreach.loopActive ? "outreach" : "scrape");
+    if (mode === "outreach" || outreach.loopActive) {
+      outreach.isPaused = true;
+      outreach.status = "paused";
+      outreach.statusText = "Outreach paused manually.";
+      broadcastOutreachState();
+    } else {
+      state.isPaused = true;
+      state.statusText = "Scraping paused manually.";
+      broadcastState();
+    }
+    sendResponse({ ok: true });
+    return;
+  }
+
+  if (msg.type === "RESUME_TASK") {
+    const mode = msg.mode || (outreach.loopActive ? "outreach" : "scrape");
+    if (mode === "outreach" || outreach.loopActive) {
+      outreach.isPaused = false;
+      outreach.status = "running";
+      outreach.statusText = "Resuming outreach...";
+      broadcastOutreachState();
+    } else {
+      state.isPaused = false;
+      state.statusText = state.verificationRequired
+        ? "Checking verification resolution..."
+        : "Resuming scraping...";
+      broadcastState();
+      if (state.isRunning && !state.batchActive && !state.verificationRequired) {
+        runScrapeStep(0);
+      }
+    }
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (msg.type === "GET_STATE") {
     ensureStorageLoaded().then(() => sendResponse(getScrapePayload()));
     return true;
@@ -1573,7 +2516,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "START_SCRAPE") {
     ensureStorageLoaded().then(() => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
         const active = tabs[0];
         if (!active?.id || !active.url || active.url.startsWith("chrome://")) {
           state.errorText = "Open a website or search page before scraping.";
@@ -1582,7 +2525,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
 
-        // If viewing "All Contacts", scrape into the first/current scrape tab
         if (state.activeScrapeTabId === "all") {
           state.activeScrapeTabId = getTargetScrapeTab().id;
         }
@@ -1594,8 +2536,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
 
+        state.pinnedWindowId = active.windowId || senderWinId || null;
         state.isRunning = true;
+        state.isPaused = false;
         state.shouldStop = false;
+        state.verificationRequired = false;
+        state.verificationTabId = null;
         state.isEnriching = false;
         state.tabId = active.id;
         state.pageCount = 1;
@@ -1613,6 +2559,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "STOP_SCRAPE") {
     state.isRunning = false;
+    state.isPaused = false;
+    state.batchActive = false;
+    state.verificationRequired = false;
+    state.verificationTabId = null;
     state.shouldStop = true;
     state.isEnriching = false;
     const targetTab = getTargetScrapeTab();
@@ -1622,9 +2572,95 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return;
   }
 
+  if (msg.type === "BATCH_SEARCH_AND_SCRAPE") {
+    ensureStorageLoaded().then(() => {
+      const jobs = Array.isArray(msg.jobs) ? msg.jobs : [];
+      if (jobs.length === 0) {
+        sendResponse({ ok: false, error: "No queries selected." });
+        return;
+      }
+      runBatchSearchAndScrape(jobs, senderWinId);
+      sendResponse({ ok: true, count: jobs.length });
+    });
+    return true;
+  }
+
+  if (msg.type === "OPEN_SEARCH_AND_SCRAPE") {
+    ensureStorageLoaded().then(async () => {
+      const targetUrl = (msg.url || "").trim();
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        sendResponse({ ok: false, error: "Invalid search URL." });
+        return;
+      }
+
+      const pinnedWindowId = await resolveCurrentWindowId(senderWinId);
+      const created = await chrome.tabs.create({
+        url: targetUrl,
+        active: true,
+        windowId: pinnedWindowId,
+      });
+
+      if (msg.autoScrape === false) {
+        sendResponse({ ok: true, tabId: created?.id || null });
+        return;
+      }
+
+      const desiredName = (msg.tabName || "").trim();
+      if (desiredName) {
+        let matched = state.scrapeTabs.find(
+          (t) =>
+            t.name.toLowerCase() === desiredName.toLowerCase() &&
+            (t.leads || []).length < MAX_LEADS
+        );
+        if (!matched) {
+          matched = {
+            id: crypto.randomUUID(),
+            name: desiredName.slice(0, 36),
+            leads: [],
+          };
+          state.scrapeTabs.push(matched);
+        }
+        state.activeScrapeTabId = matched.id;
+      } else if (state.activeScrapeTabId === "all") {
+        state.activeScrapeTabId = getTargetScrapeTab().id;
+      }
+
+      const targetTab = getTargetScrapeTab();
+      state.pinnedWindowId = pinnedWindowId || null;
+      state.isRunning = false;
+      state.isPaused = false;
+      state.shouldStop = false;
+      state.verificationRequired = false;
+      state.isEnriching = false;
+      state.errorText = "";
+      state.statusText = `Opening search tab for ${targetTab.name}...`;
+      broadcastState();
+      sendResponse({ ok: true, tabId: created?.id || null });
+
+      if (created?.id) {
+        await waitForTabLoadComplete(created.id, 25000);
+        await sleep(1400);
+        if (state.shouldStop) return;
+        state.tabId = created.id;
+        state.isRunning = true;
+        state.shouldStop = false;
+        state.pageCount = 1;
+        state.enrichedKeys = new Set();
+        state.skippedBlocked = 0;
+        state.errorText = "";
+        state.statusText = `Scraping search results into ${targetTab.name}...`;
+        broadcastState();
+        runScrapeStep(0);
+      }
+    });
+    return true;
+  }
+
   if (msg.type === "CLEAR_LEADS") {
     ensureStorageLoaded().then(() => {
       state.isRunning = false;
+      state.isPaused = false;
+      state.verificationRequired = false;
       state.shouldStop = true;
       state.isEnriching = false;
       state.enrichedKeys = new Set();
@@ -1668,23 +2704,46 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "SET_PREFS") {
-    if (typeof msg.scanLinkedPages === "boolean") {
-      state.scanLinkedPages = msg.scanLinkedPages;
-      chrome.storage.local.set({ scanLinkedPages: msg.scanLinkedPages });
-    }
-    if (typeof msg.outflowUrl === "string") {
-      state.outflowUrl = msg.outflowUrl.trim() || DEFAULT_OUTFLOW_URL;
-      chrome.storage.local.set({ outflowUrl: state.outflowUrl });
-    }
-    broadcastState();
-    sendResponse({ ok: true });
-    return;
+    ensureStorageLoaded().then(() => {
+      if (typeof msg.scanLinkedPages === "boolean") {
+        state.scanLinkedPages = msg.scanLinkedPages;
+        chrome.storage.local.set({ scanLinkedPages: msg.scanLinkedPages });
+      }
+      if (typeof msg.outflowUrl === "string") {
+        state.outflowUrl = msg.outflowUrl.trim() || DEFAULT_OUTFLOW_URL;
+        chrome.storage.local.set({ outflowUrl: state.outflowUrl });
+      }
+      if (msg.settings && typeof msg.settings === "object") {
+        state.settings = { ...state.settings, ...msg.settings };
+      }
+      broadcastState();
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === "CLEAR_SENT_HISTORY") {
+    ensureStorageLoaded().then(() => {
+      outreach.sentHistory = [];
+      outreach.dailySentCount = 0;
+      outreach.statusText = "Cleared sent contact registry.";
+      broadcastOutreachState();
+      sendResponse({ ok: true });
+    });
+    return true;
   }
 
   if (msg.type === "SEND_TO_OUTFLOW") {
     ensureStorageLoaded().then(() => {
-      const leadsToSend = getVisibleScrapeLeads();
-      deliverLeadsToOutflow(leadsToSend, msg.outflowUrl || state.outflowUrl)
+      const leadsToSend =
+        Array.isArray(msg.leads) && msg.leads.length > 0
+          ? msg.leads
+          : getVisibleScrapeLeads();
+      deliverLeadsToOutflow(
+        leadsToSend,
+        msg.outflowUrl || state.outflowUrl,
+        senderWinId
+      )
         .then(() => sendResponse({ ok: true, count: leadsToSend.length }))
         .catch((err) =>
           sendResponse({ ok: false, error: err?.message || "Failed to send." })
@@ -1693,7 +2752,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
-  // --- OUTREACH MESSAGES ---
   if (msg.type === "GET_OUTREACH_STATE") {
     ensureStorageLoaded().then(() => sendResponse(getOutreachPayload()));
     return true;
@@ -1743,31 +2801,33 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "QUEUE_OUTREACH_FROM_APP") {
-    const platform = msg.platform || outreach.platform || "whatsapp";
-    const subject = msg.subject || outreach.subject;
-    const message =
-      msg.message ||
-      msg.campaign?.steps?.[0]?.messageTemplate ||
-      outreach.message;
-    const targetContacts = Array.isArray(msg.leads) ? msg.leads : [];
+    ensureStorageLoaded().then(() => {
+      const platform = msg.platform || outreach.platform || "whatsapp";
+      const subject = msg.subject ?? outreach.subject;
+      const message =
+        msg.message ??
+        msg.campaign?.steps?.[0]?.messageTemplate ??
+        outreach.message;
+      const targetContacts = Array.isArray(msg.leads) ? msg.leads : [];
 
-    if (targetContacts.length === 0) {
-      outreach.errorText = "No eligible contacts selected.";
-      broadcastOutreachState();
-      sendResponse({ ok: false, error: "No eligible contacts selected." });
-      return;
-    }
+      if (targetContacts.length === 0) {
+        outreach.errorText = "No eligible contacts selected.";
+        broadcastOutreachState();
+        sendResponse({ ok: false, error: "No eligible contacts selected." });
+        return;
+      }
 
-    runUnifiedOutreachLoop(targetContacts, platform, subject, message);
-    sendResponse({ ok: true });
+      runUnifiedOutreachLoop(targetContacts, platform, subject, message, senderWinId);
+      sendResponse({ ok: true });
+    });
     return true;
   }
 
   if (msg.type === "START_OUTREACH") {
     ensureStorageLoaded().then(() => {
       const platform = msg.platform || outreach.platform;
-      const subject = msg.subject || outreach.subject;
-      const message = msg.message || outreach.message;
+      const subject = typeof msg.subject === "string" ? msg.subject : outreach.subject;
+      const message = typeof msg.message === "string" ? msg.message : outreach.message;
       const listId = msg.listId || outreach.selectedListId || "all";
       outreach.selectedListId = listId;
 
@@ -1784,7 +2844,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
 
-      runUnifiedOutreachLoop(targetContacts, platform, subject, message);
+      runUnifiedOutreachLoop(targetContacts, platform, subject, message, senderWinId);
       sendResponse({ ok: true });
     });
     return true;
@@ -1792,6 +2852,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "STOP_OUTREACH") {
     outreach.stopRequested = true;
+    outreach.isPaused = false;
     outreach.status = "stopped";
     outreach.statusText = "Stopping outreach...";
     broadcastOutreachState();
@@ -1802,6 +2863,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "CLEAR_OUTREACH_LOG") {
     outreach.logs = [];
     outreach.status = "idle";
+    outreach.isPaused = false;
     outreach.statusText = "Ready to send outreach.";
     outreach.errorText = "";
     broadcastOutreachState();

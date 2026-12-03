@@ -10,7 +10,7 @@ import {
   Cancel01Icon,
 } from "@hugeicons/core-free-icons";
 import { LEAD_STATUSES, type Business } from "../../types/outflow";
-import { isGoogleOrMapsUrl } from "../../utils/parser";
+import { hasExternalWebsite, isGoogleOrMapsUrl } from "../../utils/parser";
 import { Card } from "../ui/Card";
 import { Dropdown } from "../ui/Dropdown";
 import { CalendarPicker } from "../ui/CalendarPicker";
@@ -145,7 +145,7 @@ export function LeadsTable({
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <table className="w-full text-left border-collapse min-w-[980px]">
             <thead>
               <tr className="bg-[var(--bg-surface-alt)] border-b border-[var(--border-hairline)] text-xs font-medium text-[var(--text-muted)]">
@@ -255,6 +255,7 @@ export function LeadsTable({
 
                 const cleanWebsite =
                   b.website && !isGoogleOrMapsUrl(b.website) ? b.website : "";
+                const realExternalSite = hasExternalWebsite(b.website);
 
                 return (
                   <tr
@@ -317,11 +318,15 @@ export function LeadsTable({
                         >
                           <Icon icon={Link01Icon} size={13} />
                           <span className="truncate">
-                            {cleanWebsite.replace(/^https?:\/\/(www\.)?/, "")}
+                            {realExternalSite
+                              ? cleanWebsite.replace(/^https?:\/\/(www\.)?/, "")
+                              : "Maps listing (No site)"}
                           </span>
                         </a>
                       ) : (
-                        <span className="text-[var(--text-faint)]">—</span>
+                        <span className="text-xs text-[var(--text-muted)]">
+                          No website
+                        </span>
                       )}
                     </td>
 

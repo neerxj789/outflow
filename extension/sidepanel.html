@@ -14,7 +14,7 @@
   </head>
   <body>
     <main class="app-shell">
-      <!-- 1. Top Navigation Bar -->
+      <!-- Top Navigation Bar -->
       <header class="top-bar">
         <nav class="segmented-nav" role="tablist" aria-label="Workspace mode">
           <button
@@ -70,22 +70,157 @@
         </div>
       </header>
 
-      <!-- Collapsible Settings Drawer (Tucked away until clicked) -->
+      <!-- Collapsible Advanced Settings Drawer (Progressive Disclosure) -->
       <section class="settings-drawer" id="settings-drawer">
-        <label class="field-label" for="outflow-url">Outflow App URL</label>
-        <input
-          id="outflow-url"
-          type="url"
-          placeholder="https://outfloww.netlify.app"
-          class="input"
-        />
+        <details class="settings-group" open>
+          <summary class="settings-summary">
+            <span>General</span>
+            <svg class="settings-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <div class="settings-body">
+            <div class="field-group">
+              <label class="field-label no-mb" for="outflow-url">Outflow App URL</label>
+              <input
+                id="outflow-url"
+                type="url"
+                placeholder="https://outfloww.netlify.app"
+                class="input input-sm"
+              />
+            </div>
+            <label class="switch-row" for="scan-links">
+              <span class="switch-label">Scan linked pages for email &amp; phone</span>
+              <span class="switch">
+                <input id="scan-links" type="checkbox" />
+                <span class="switch-track">
+                  <span class="switch-thumb"></span>
+                </span>
+              </span>
+            </label>
+          </div>
+        </details>
+
+        <details class="settings-group">
+          <summary class="settings-summary">
+            <span>Anti-Spam Scraping</span>
+            <svg class="settings-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <div class="settings-body">
+            <div class="settings-grid">
+              <div class="field-group">
+                <span class="field-label no-mb">Batch Execution</span>
+                <div class="segmented-control" role="radiogroup">
+                  <button type="button" id="order-round-robin-btn" class="seg-btn active">
+                    Round-Robin
+                  </button>
+                  <button type="button" id="order-sequential-btn" class="seg-btn">
+                    Sequential
+                  </button>
+                </div>
+              </div>
+              <div class="field-group">
+                <span class="field-label no-mb">Query Style</span>
+                <div class="segmented-control" role="radiogroup">
+                  <button type="button" id="query-safe-btn" class="seg-btn active">
+                    Safe Natural
+                  </button>
+                  <button type="button" id="query-deep-btn" class="seg-btn">
+                    Deep Operators
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-grid">
+              <div class="field-group">
+                <label class="field-label no-mb" for="scrape-delay-min">Min Delay (sec)</label>
+                <input id="scrape-delay-min" type="number" min="1" max="60" value="4" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="scrape-delay-max">Max Delay (sec)</label>
+                <input id="scrape-delay-max" type="number" min="1" max="120" value="8" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="cooldown-every">Cooldown / Pages</label>
+                <input id="cooldown-every" type="number" min="2" max="50" value="8" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="cooldown-duration">Cooldown (sec)</label>
+                <input id="cooldown-duration" type="number" min="3" max="120" value="12" class="input input-sm" />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label no-mb" for="max-pages-query">Max Pages per Query</label>
+              <input id="max-pages-query" type="number" min="1" max="15" value="3" class="input input-sm" />
+            </div>
+
+            <label class="switch-row" for="auto-dismiss-popups">
+              <span class="switch-label">Auto-dismiss popups &amp; cookie banners</span>
+              <span class="switch">
+                <input id="auto-dismiss-popups" type="checkbox" checked />
+                <span class="switch-track">
+                  <span class="switch-thumb"></span>
+                </span>
+              </span>
+            </label>
+          </div>
+        </details>
+
+        <details class="settings-group">
+          <summary class="settings-summary">
+            <span>Outreach Safeguards</span>
+            <svg class="settings-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <div class="settings-body">
+            <div class="settings-grid">
+              <div class="field-group">
+                <label class="field-label no-mb" for="outreach-delay-min">Min Delay (sec)</label>
+                <input id="outreach-delay-min" type="number" min="2" max="120" value="5" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="outreach-delay-max">Max Delay (sec)</label>
+                <input id="outreach-delay-max" type="number" min="2" max="180" value="10" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="outreach-daily-cap">Daily Cap</label>
+                <input id="outreach-daily-cap" type="number" min="1" max="500" value="80" class="input input-sm" />
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="default-country-code">Country Code</label>
+                <input id="default-country-code" type="text" value="+91" placeholder="+91" class="input input-sm" />
+              </div>
+            </div>
+
+            <label class="switch-row" for="skip-already-contacted">
+              <span class="switch-label">Skip previously contacted targets</span>
+              <span class="switch">
+                <input id="skip-already-contacted" type="checkbox" checked />
+                <span class="switch-track">
+                  <span class="switch-thumb"></span>
+                </span>
+              </span>
+            </label>
+
+            <div class="row-between">
+              <span id="daily-sent-badge" class="page-badge">0 / 80 sent today</span>
+              <button id="clear-sent-history-btn" type="button" class="btn btn-muted btn-xs">
+                Clear Sent History
+              </button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- ============================
            SECTION 1: SCRAPE
            ============================ -->
       <div id="view-scrape" class="tab-view">
-        <!-- Primary Action Hero -->
         <section class="scrape-hero" id="scrape-hero">
           <div class="action-row">
             <button id="start-btn" type="button" class="btn btn-primary">
@@ -94,11 +229,36 @@
               </svg>
               <span>Start Scrape</span>
             </button>
+            <button id="pause-scrape-btn" type="button" class="btn btn-warning-subtle flex-1" hidden>
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="5" width="4" height="14" rx="1" />
+                <rect x="14" y="5" width="4" height="14" rx="1" />
+              </svg>
+              <span>Pause</span>
+            </button>
+            <button id="resume-scrape-btn" type="button" class="btn btn-primary" hidden>
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+              <span>Resume</span>
+            </button>
             <button id="stop-btn" type="button" class="btn btn-danger-subtle flex-1" hidden>
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
-              <span>Stop Scrape</span>
+              <span>Stop</span>
+            </button>
+            <button
+              id="toggle-finder-btn"
+              type="button"
+              class="btn btn-secondary"
+              aria-expanded="false"
+              title="Targeted Lead Finder"
+            >
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+              </svg>
+              <span>Finder</span>
             </button>
             <button
               id="clear-btn"
@@ -116,16 +276,73 @@
             </button>
           </div>
 
-          <div class="scrape-meta">
-            <label class="switch-row" for="scan-links">
-              <span class="switch-label">Scan linked pages for email &amp; phone</span>
-              <span class="switch">
-                <input id="scan-links" type="checkbox" />
-                <span class="switch-track">
-                  <span class="switch-thumb"></span>
-                </span>
-              </span>
-            </label>
+          <!-- Progressive Disclosure: Multi-Keyword Batch Lead Finder -->
+          <div id="lead-finder-drawer" class="finder-drawer" hidden>
+            <div class="form-grid">
+              <div class="field-group">
+                <span class="field-label no-mb">Lead Category</span>
+                <div id="finder-preset-dropdown" class="custom-select-wrap"></div>
+              </div>
+              <div class="field-group">
+                <label class="field-label no-mb" for="finder-location">Locations</label>
+                <input
+                  id="finder-location"
+                  type="text"
+                  placeholder="Mumbai, Austin"
+                  class="input input-sm"
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label no-mb" for="finder-niche">
+                Keywords (comma or line separated)
+              </label>
+              <textarea
+                id="finder-niche"
+                rows="2"
+                placeholder="dentists, real estate, plumbers, marketing agencies"
+                class="textarea textarea-compact"
+              ></textarea>
+            </div>
+
+            <div id="finder-exclude-group" class="field-group">
+              <label class="field-label no-mb" for="finder-exclude">Exclude Domains (Deep Mode)</label>
+              <input
+                id="finder-exclude"
+                type="text"
+                value="zillow.com, realtor.com, yelp.com, facebook.com, linkedin.com"
+                placeholder="domain1.com, domain2.com"
+                class="input input-sm"
+              />
+            </div>
+
+            <!-- Generated Deduplicated Search Queue -->
+            <div id="finder-queue-wrap" class="finder-queue-wrap" hidden>
+              <div class="finder-queue-head">
+                <label class="finder-select-all">
+                  <input id="finder-select-all" type="checkbox" class="custom-checkbox" checked />
+                  <span id="finder-queue-count">0 queries</span>
+                </label>
+                <button id="finder-copy-all-btn" type="button" class="btn btn-ghost btn-xs">
+                  <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span>Copy Queries</span>
+                </button>
+              </div>
+              <div id="finder-queries-list" class="finder-queries"></div>
+              <button id="finder-scrape-batch-btn" type="button" class="btn btn-primary btn-sm">
+                <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="6 4 20 12 6 20 6 4" />
+                </svg>
+                <span>Scrape All Selected</span>
+              </button>
+            </div>
+            <div id="finder-empty-hint" class="finder-hint">
+              Enter any niche, profession, or keyword above to generate searches across tabs.
+            </div>
           </div>
 
           <div class="status-line" id="scrape-status-line">
@@ -135,15 +352,20 @@
           <div id="error-bar" class="error-banner" hidden></div>
         </section>
 
-        <!-- Clean Tab Bar -->
+        <!-- Clean Underline Tabs Bar -->
         <section class="tabs-bar" aria-label="Scrape tabs">
           <div id="scrape-tabs-strip" class="tabs-strip"></div>
-          <button id="create-scrape-tab-btn" type="button" class="tab-add-btn">
+          <button
+            id="create-scrape-tab-btn"
+            type="button"
+            class="icon-btn icon-btn-sm"
+            title="New Scrape Tab"
+            aria-label="New Scrape Tab"
+          >
             <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>New Tab</span>
           </button>
         </section>
 
@@ -153,7 +375,7 @@
             id="new-scrape-tab-name"
             type="text"
             placeholder="Tab name (e.g. Real Estate)..."
-            class="input"
+            class="input input-sm"
           />
           <button id="save-scrape-tab-btn" type="button" class="btn btn-secondary btn-sm">
             Create
@@ -166,25 +388,22 @@
           </button>
         </div>
 
-        <!-- Contacts Workspace -->
+        <!-- Contacts Table Workspace -->
         <section class="contacts-section">
           <div class="section-header">
             <div class="section-title-wrap">
-              <label class="select-all-wrap" id="select-all-wrap" hidden title="Select all contacts">
-                <input id="select-all-leads" type="checkbox" class="custom-checkbox" />
-              </label>
               <h2 class="section-title">Contacts</h2>
               <span id="page-indicator" class="page-badge">Page 1</span>
             </div>
             <div class="header-actions">
-              <button id="toggle-add-contact-btn" type="button" class="btn btn-ghost btn-sm">
+              <button id="toggle-add-contact-btn" type="button" class="btn btn-ghost btn-xs">
                 <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <line x1="12" y1="5" x2="12" y2="19" />
                   <line x1="5" y1="12" x2="19" y2="12" />
                 </svg>
                 <span>Add</span>
               </button>
-              <button id="upload-csv-trigger-btn" type="button" class="btn btn-ghost btn-sm">
+              <button id="upload-csv-trigger-btn" type="button" class="btn btn-ghost btn-xs">
                 <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="17 8 12 3 7 8" />
@@ -196,25 +415,28 @@
             </div>
           </div>
 
+          <!-- Qualification Filter Strip -->
+          <div id="lead-filter-bar" class="filter-strip" hidden></div>
+
           <!-- Collapsible Add Contact Form -->
           <div id="add-contact-box" class="add-contact-form" hidden>
             <div class="form-grid">
-              <input id="manual-name" type="text" placeholder="Name" class="input" />
-              <input id="manual-phone" type="tel" placeholder="Mobile (+91...)" class="input" />
-              <input id="manual-email" type="email" placeholder="Email" class="input" />
-              <input id="manual-link" type="url" placeholder="Website / Link" class="input" />
+              <input id="manual-name" type="text" placeholder="Name" class="input input-sm" />
+              <input id="manual-phone" type="tel" placeholder="Mobile (+91...)" class="input input-sm" />
+              <input id="manual-email" type="email" placeholder="Email" class="input input-sm" />
+              <input id="manual-link" type="url" placeholder="Website / Link" class="input input-sm" />
             </div>
             <div class="form-actions">
-              <button id="cancel-manual-contact-btn" type="button" class="btn btn-ghost btn-sm">
+              <button id="cancel-manual-contact-btn" type="button" class="btn btn-ghost btn-xs">
                 Cancel
               </button>
-              <button id="save-manual-contact-btn" type="button" class="btn btn-secondary btn-sm">
+              <button id="save-manual-contact-btn" type="button" class="btn btn-secondary btn-xs">
                 Save Contact
               </button>
             </div>
           </div>
 
-          <!-- Rich Empty State -->
+          <!-- Empty State -->
           <div id="empty-state" class="empty-card">
             <div class="empty-icon-wrap">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -224,17 +446,40 @@
                 <path d="M16 3.13a4 4 0 0 1 0 7.75" />
               </svg>
             </div>
-            <div class="empty-title">No contacts in this tab yet</div>
-            <div class="empty-desc">
-              Open any listing or search page and click Start Scrape, or add contacts via CSV.
+            <div class="empty-title" id="empty-title">No contacts in this tab yet</div>
+            <div class="empty-desc" id="empty-desc">
+              Open any listing or click Finder above to batch-scrape targeted leads.
             </div>
           </div>
 
-          <!-- Clean Contact Cards List -->
-          <ul id="leads-list" class="contact-list" hidden></ul>
+          <!-- Horizontally Scrollable Multi-Column Contacts Table (No Visible Scrollbars) -->
+          <div id="contacts-table-card" class="table-card" hidden>
+            <div class="table-scroll-wrap">
+              <table class="contacts-table">
+                <thead>
+                  <tr>
+                    <th class="table-col-check">
+                      <input
+                        id="select-all-leads"
+                        type="checkbox"
+                        class="custom-checkbox"
+                        title="Select all visible contacts"
+                      />
+                    </th>
+                    <th class="table-col-name">Name</th>
+                    <th class="table-col-phone">Phone</th>
+                    <th class="table-col-email">Email</th>
+                    <th class="table-col-site">Website / Source</th>
+                    <th class="table-col-action"></th>
+                  </tr>
+                </thead>
+                <tbody id="leads-table-body"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
-        <!-- Contextual Bulk Bar (Only visible when > 0 contacts selected) -->
+        <!-- Contextual Bulk Bar -->
         <div class="bulk-bar" id="selection-bar" hidden>
           <span class="bulk-count" id="selection-count-label">0 selected</span>
           <div class="bulk-controls">
@@ -252,7 +497,7 @@
           </div>
         </div>
 
-        <!-- Footer: Primary (Send to Outflow + Start Campaign), Secondary (Download CSV + Copy CSV) -->
+        <!-- Footer -->
         <footer class="footer-bar" id="scrape-footer" hidden>
           <div class="footer-row">
             <button id="send-outflow-btn" type="button" class="btn btn-secondary flex-1">
@@ -296,7 +541,6 @@
            ============================ -->
       <div id="view-outreach" class="tab-view" hidden>
         <section class="outreach-controls">
-          <!-- Target List + Progressive Inline Actions -->
           <div class="field-group">
             <div class="row-between">
               <span class="field-label no-mb">Target List</span>
@@ -307,7 +551,7 @@
                     <polyline points="17 8 12 3 7 8" />
                     <line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
-                  <span>Upload CSV</span>
+                  <span>CSV</span>
                 </button>
                 <input id="outreach-csv-input" type="file" accept=".csv,.txt" hidden />
                 <button id="create-list-btn" type="button" class="btn btn-ghost btn-xs">
@@ -328,7 +572,7 @@
               id="new-list-name"
               type="text"
               placeholder="List name (e.g. Real Estate)..."
-              class="input"
+              class="input input-sm"
             />
             <button id="save-new-list-btn" type="button" class="btn btn-secondary btn-sm">
               Save
@@ -341,7 +585,6 @@
             </button>
           </div>
 
-          <!-- Platform Switcher -->
           <div class="field-group">
             <span class="field-label no-mb">Channel</span>
             <div class="segmented-control" role="radiogroup">
@@ -373,24 +616,18 @@
             </div>
           </div>
 
-          <!-- 5 Message Templates Custom Dropdown -->
-          <div class="field-group">
-            <span class="field-label no-mb">Template</span>
-            <div id="outreach-template-dropdown" class="custom-select-wrap"></div>
-          </div>
-
-          <!-- Email Subject (Shown only when Email selected) -->
+          <!-- Email Subject (Shown only when Email selected, starts empty) -->
           <div id="email-subject-group" class="field-group" hidden>
             <label for="outreach-subject" class="field-label no-mb">Subject</label>
             <input
               id="outreach-subject"
               type="text"
-              placeholder="Creative design &amp; video production support for {{name}}"
+              value=""
+              placeholder="Write your email subject..."
               class="input"
             />
           </div>
 
-          <!-- Message Editor -->
           <div class="field-group">
             <div class="row-between">
               <label for="outreach-message" class="field-label no-mb" id="message-label">
@@ -411,7 +648,6 @@
             ></textarea>
           </div>
 
-          <!-- Primary Outreach CTA -->
           <div class="action-row">
             <button id="send-outreach-btn" type="button" class="btn btn-primary">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -420,11 +656,24 @@
               </svg>
               <span>Send Outreach</span>
             </button>
+            <button id="pause-outreach-btn" type="button" class="btn btn-warning-subtle flex-1" hidden>
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="5" width="4" height="14" rx="1" />
+                <rect x="14" y="5" width="4" height="14" rx="1" />
+              </svg>
+              <span>Pause</span>
+            </button>
+            <button id="resume-outreach-btn" type="button" class="btn btn-primary" hidden>
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+              <span>Resume</span>
+            </button>
             <button id="stop-outreach-btn" type="button" class="btn btn-danger-subtle flex-1" hidden>
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor">
+              <svg class="svg-icon-xs" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
-              <span>Stop Outreach</span>
+              <span>Stop</span>
             </button>
             <button
               id="clear-log-btn"
@@ -447,7 +696,7 @@
           <div id="outreach-error-bar" class="error-banner" hidden></div>
         </section>
 
-        <!-- Execution Log Section -->
+        <!-- Execution Log -->
         <section class="contacts-section">
           <div class="section-header">
             <div class="section-title-wrap">
@@ -456,7 +705,6 @@
             </div>
           </div>
 
-          <!-- Rich Empty State -->
           <div id="log-empty-state" class="empty-card">
             <div class="empty-icon-wrap">
               <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -469,7 +717,9 @@
             </div>
           </div>
 
-          <div id="log-list" class="log-list" hidden></div>
+          <div id="log-card" class="table-card" hidden>
+            <div id="log-list" class="log-list"></div>
+          </div>
         </section>
       </div>
     </main>

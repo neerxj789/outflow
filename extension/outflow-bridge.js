@@ -87,6 +87,30 @@
 
     if (event.data.type === "OUTFLOW_STOP_OUTREACH") {
       chrome.runtime.sendMessage({ type: "STOP_OUTREACH" });
+      return;
+    }
+
+    if (
+      event.data.type === "OUTFLOW_SEARCH_AND_SCRAPE" &&
+      event.data.url
+    ) {
+      chrome.runtime.sendMessage({
+        type: "OPEN_SEARCH_AND_SCRAPE",
+        url: event.data.url,
+        tabName: event.data.tabName || "",
+        autoScrape: event.data.autoScrape !== false,
+      });
+      return;
+    }
+
+    if (
+      event.data.type === "OUTFLOW_BATCH_SEARCH_AND_SCRAPE" &&
+      Array.isArray(event.data.jobs)
+    ) {
+      chrome.runtime.sendMessage({
+        type: "BATCH_SEARCH_AND_SCRAPE",
+        jobs: event.data.jobs,
+      });
     }
   });
 

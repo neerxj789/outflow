@@ -63,6 +63,12 @@
       u.includes("accounts.google.") ||
       u.includes("support.google.") ||
       u.includes("policies.google.") ||
+      u.includes("translate.google.") ||
+      u.includes("adservice.google.") ||
+      u.includes("google.com/preferences") ||
+      u.includes("google.com/advanced_search") ||
+      u.includes("google.com/setprefs") ||
+      u.includes("google.com/intl/") ||
       u.includes("schema.org") ||
       u.includes("w3.org") ||
       u.includes("/sharer") ||
@@ -127,14 +133,18 @@
 
     for (const seg of segments) {
       if (!/[a-zA-Z]{5,}/.test(seg)) {
-        const digits = seg.replace(/\D/g, "");
-        if (
-          digits.length >= 8 &&
-          digits.length <= 15 &&
-          !/^\d{4}$/.test(digits) &&
-          !/^\d{4}-\d{2}-\d{2}$/.test(seg)
-        ) {
-          return seg;
+        const phoneOnlyMatch = seg.match(/\+?\d[\d\s().-]{6,18}\d/);
+        if (phoneOnlyMatch) {
+          const candidate = phoneOnlyMatch[0].trim();
+          const digits = candidate.replace(/\D/g, "");
+          if (
+            digits.length >= 8 &&
+            digits.length <= 15 &&
+            !/^\d{4}$/.test(digits) &&
+            !/^\d{4}-\d{2}-\d{2}$/.test(candidate)
+          ) {
+            return candidate;
+          }
         }
       }
     }
@@ -242,7 +252,52 @@
     return extractPhoneFromText(el.innerText || el.textContent || "");
   }
 
+  function isGoogleInternalHost(url) {
+    try {
+      const h = new URL(url).hostname.toLowerCase();
+      return (
+        h === "google.com" ||
+        h.endsWith(".google.com") ||
+        /^google\.[a-z.]+$/i.test(h) ||
+        /\.google\.[a-z.]+$/i.test(h) ||
+        h === "goo.gl" ||
+        h.endsWith(".goo.gl") ||
+        h === "g.page"
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function extractSourceLinkFromElement(el) {
+    // 1. On Google Maps cards, prefer explicit Website CTA button first
+    const mapsWebsiteBtn = el.querySelector(
+      'a[data-value="Website"][href], a[aria-label*="Website" i][href], a[data-tooltip*="website" i][href]'
+    );
+    if (mapsWebsiteBtn) {
+      const websiteUrl = unwrapRedirectUrl(mapsWebsiteBtn.getAttribute("href") || "");
+      if (websiteUrl && !isIgnoredLink(websiteUrl) && !isGoogleInternalHost(websiteUrl)) {
+        return websiteUrl;
+      }
+    }
+
+    // 2. On Google Search results, prefer the primary heading link (a wrapping h3 or jsname="UWckNb")
+    const primaryHeadingAnchor =
+      el.querySelector('a[jsname="UWckNb"][href]') ||
+      el.querySelector("h3")?.closest("a[href]") ||
+      el.querySelector("a:has(h3)[href]");
+    if (primaryHeadingAnchor) {
+      const primaryUrl = unwrapRedirectUrl(primaryHeadingAnchor.getAttribute("href") || "");
+      if (
+        primaryUrl &&
+        !isIgnoredLink(primaryUrl) &&
+        !isSocialShareOrNavNoise(primaryUrl) &&
+        !isGoogleInternalHost(primaryUrl)
+      ) {
+        return primaryUrl;
+      }
+    }
+
     const anchors = Array.from(el.querySelectorAll("a[href]"));
     let fallbackListingUrl = "";
 
@@ -253,8 +308,7 @@
 
       const lower = url.toLowerCase();
       if (
-        !lower.includes("google.com/search") &&
-        !lower.includes("google.com/maps") &&
+        !isGoogleInternalHost(url) &&
         !lower.includes("bing.com/search")
       ) {
         return url;
@@ -269,7 +323,9 @@
 
     if (el.tagName === "A" && el.getAttribute("href")) {
       const direct = unwrapRedirectUrl(el.getAttribute("href"));
-      if (direct && !isIgnoredLink(direct)) return direct;
+      if (direct && !isIgnoredLink(direct) && !isGoogleInternalHost(direct)) {
+        return direct;
+      }
     }
 
     return "";
@@ -346,10 +402,17 @@
       if (node.querySelector("a[href]")) candidates.add(node);
     });
 
-    // 2. Google Search result blocks
+    // 2. Google Search result blocks (skip People Also Ask & multi-result wrappers)
     document
-      .querySelectorAll("div.g, div[data-sokoban-container], div.MjjYud > div")
+      .querySelectorAll("div.g, div[data-sokoban-container], div.tF2Cxc, div.N54PNb, div.MjjYud > div")
       .forEach((node) => {
+        if (node.closest('[data-initq], [jsname="Cpkphb"], .related-question-pair')) {
+          return;
+        }
+        if (node.matches("div.MjjYud > div") && node.querySelector("div.g, div.tF2Cxc, div.N54PNb")) {
+          return;
+        }
+        if (node.querySelectorAll("h3").length !== 1) return;
         if (node.querySelector("a[href]") && node.querySelector("h3")) {
           candidates.add(node);
         }
@@ -742,6 +805,132 @@
     return null;
   }
 
+  function detectVerificationChallenge() {
+    const url = (window.location.href || "").toLowerCase();
+    const bodyText = (document.body?.innerText || "").toLowerCase();
+
+    if (
+      url.includes("/sorry/index") ||
+      url.includes("google.com/sorry") ||
+      bodyText.includes("our systems have detected unusual traffic") ||
+      bodyText.includes("unusual traffic from your computer network") ||
+      bodyText.includes("about this page") && bodyText.includes("unusual traffic") ||
+      bodyText.includes("verify you are human") ||
+      bodyText.includes("complete the security check")
+    ) {
+      return { blocked: true, reason: "verification_required" };
+    }
+
+    const recaptchaFrame = document.querySelector(
+      'iframe[src*="recaptcha"], iframe[title*="reCAPTCHA" i], #recaptcha, .g-recaptcha, iframe[src*="hcaptcha"]'
+    );
+    if (recaptchaFrame) {
+      const rect = recaptchaFrame.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        return { blocked: true, reason: "captcha_widget" };
+      }
+    }
+
+    if (
+      bodyText.includes("just a moment...") &&
+      document.querySelector("#challenge-form, #cf-challenge-running")
+    ) {
+      return { blocked: true, reason: "cloudflare_check" };
+    }
+
+    return { blocked: false, reason: "" };
+  }
+
+  function dismissPagePopups() {
+    let dismissed = 0;
+
+    // Never touch page DOM if a CAPTCHA challenge is active
+    if (detectVerificationChallenge().blocked) {
+      return { dismissed: 0 };
+    }
+
+    const isVisibleEl = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return (
+        rect.width > 12 &&
+        rect.height > 12 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        style.opacity !== "0"
+      );
+    };
+
+    // 1. Google "Before you continue" / Consent dialogs
+    const consentSelectors = [
+      'button#L2AGLb',
+      'button#W0wltc',
+      'form[action*="consent.google"] button',
+      '[aria-modal="true"] button',
+      '[role="dialog"] button',
+      '[role="alertdialog"] button',
+      '[id*="cookie" i] button',
+      '[class*="cookie" i] button',
+      '[id*="consent" i] button',
+      '[class*="consent" i] button',
+      '[class*="modal" i] button',
+      '[class*="popup" i] button',
+    ];
+
+    const safeDismissPattern =
+      /^(reject all|accept all|accept|agree|i agree|got it|not now|no thanks|no, thanks|maybe later|dismiss|close|skip|continue without|continue|stay on web|x|×)$/i;
+
+    for (const sel of consentSelectors) {
+      const buttons = Array.from(document.querySelectorAll(sel));
+      for (const btn of buttons) {
+        if (!isVisibleEl(btn)) continue;
+        // Skip search controls, pagination, or our own HUD
+        if (btn.closest("#__outflow_floating_hud__")) continue;
+        if (btn.closest("#search, [role='feed'], form[action='/search']")) continue;
+
+        const txt = cleanText(btn.innerText || btn.textContent || "");
+        const aria = cleanText(btn.getAttribute("aria-label") || "");
+        if (
+          safeDismissPattern.test(txt) ||
+          /^(close|dismiss|reject all|accept all|not now)$/i.test(aria)
+        ) {
+          try {
+            btn.click();
+            dismissed += 1;
+            break;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    // 2. Fallback ESC on large visible modal backdrops (non-Google-Maps side panels)
+    if (dismissed === 0) {
+      const dialogs = Array.from(
+        document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+      ).filter((d) => {
+        if (!isVisibleEl(d)) return false;
+        const r = d.getBoundingClientRect();
+        return r.width > 260 && r.height > 160 && !d.closest('[role="feed"]');
+      });
+      if (dialogs.length > 0) {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            code: "Escape",
+            keyCode: 27,
+            which: 27,
+            bubbles: true,
+          })
+        );
+      }
+    }
+
+    return { dismissed };
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || typeof msg !== "object") return;
 
@@ -750,16 +939,49 @@
       return;
     }
 
+    if (msg.type === "CHECK_VERIFICATION") {
+      sendResponse(detectVerificationChallenge());
+      return;
+    }
+
+    if (msg.type === "DISMISS_POPUPS") {
+      sendResponse(dismissPagePopups());
+      return;
+    }
+
     if (msg.type === "EXTRACT_PAGE") {
+      const verification = detectVerificationChallenge();
+      if (verification.blocked) {
+        sendResponse({ leads: [], url: window.location.href, blocked: true, reason: verification.reason });
+        return;
+      }
+      if (msg.autoDismissPopups !== false) {
+        dismissPagePopups();
+      }
       const leads = extractVisibleLeads();
-      sendResponse({ leads, url: window.location.href });
+      sendResponse({ leads, url: window.location.href, blocked: false });
       return;
     }
 
     if (msg.type === "SCROLL_OR_NEXT") {
+      const verification = detectVerificationChallenge();
+      if (verification.blocked) {
+        sendResponse({ action: "blocked", reason: verification.reason });
+        return;
+      }
+
+      if (msg.autoDismissPopups !== false) {
+        dismissPagePopups();
+      }
+
       const didScroll = scrollResultsContainer();
       if (didScroll) {
         setTimeout(() => {
+          const checkAfter = detectVerificationChallenge();
+          if (checkAfter.blocked) {
+            sendResponse({ action: "blocked", reason: checkAfter.reason });
+            return;
+          }
           const leads = extractVisibleLeads();
           sendResponse({ action: "scrolled", leads });
         }, 900);

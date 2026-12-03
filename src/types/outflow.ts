@@ -83,7 +83,7 @@ export interface OutreachTemplatePreset {
   message: string;
 }
 
-export type ContactFilter = "all" | "phone" | "website" | "email";
+export type ContactFilter = "all" | "phone" | "website" | "no-website" | "email";
 
 export type AppView = "landing" | "workspace" | "legal";
 

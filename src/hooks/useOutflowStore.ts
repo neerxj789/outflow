@@ -8,7 +8,11 @@ import {
   type OutreachCampaign,
   type TabData,
 } from "../types/outflow";
-import { extractBusinesses, isGoogleOrMapsUrl } from "../utils/parser";
+import {
+  extractBusinesses,
+  hasExternalWebsite,
+  isGoogleOrMapsUrl,
+} from "../utils/parser";
 
 const STORAGE_KEY = "business-tabs";
 const CAMPAIGNS_STORAGE_KEY = "outflow-campaigns";
@@ -156,10 +160,7 @@ export function useOutflowStore() {
     const list = activeTab?.businesses || [];
     const total = list.length;
     const withPhone = list.filter((b) => b.number && b.number.trim() !== "").length;
-    const withWebsite = list.filter(
-      (b) =>
-        b.website && b.website.trim() !== "" && !isGoogleOrMapsUrl(b.website)
-    ).length;
+    const withWebsite = list.filter((b) => hasExternalWebsite(b.website)).length;
     const withEmail = list.filter((b) => b.email && b.email.trim() !== "").length;
     const needsHandoff = list.filter((b) => b.status === "Needs Handoff").length;
     const activePipeline = list.filter(
@@ -211,10 +212,10 @@ export function useOutflowStore() {
       if (contactFilter === "phone" && (!b.number || b.number.trim() === "")) {
         return false;
       }
-      if (
-        contactFilter === "website" &&
-        (!b.website || b.website.trim() === "" || isGoogleOrMapsUrl(b.website))
-      ) {
+      if (contactFilter === "website" && !hasExternalWebsite(b.website)) {
+        return false;
+      }
+      if (contactFilter === "no-website" && hasExternalWebsite(b.website)) {
         return false;
       }
       if (contactFilter === "email" && (!b.email || b.email.trim() === "")) {
@@ -520,6 +521,60 @@ export function useOutflowStore() {
     [campaigns, extensionConnected]
   );
 
+  const searchAndScrapeWithExtension = useCallback(
+    (params: {
+      url: string;
+      tabName: string;
+      autoScrape?: boolean;
+      filterHint?: "no-website" | "all";
+    }) => {
+      if (params.filterHint === "no-website") {
+        setContactFilter("no-website");
+      }
+      window.postMessage(
+        {
+          type: "OUTFLOW_SEARCH_AND_SCRAPE",
+          url: params.url,
+          tabName: params.tabName,
+          autoScrape: params.autoScrape !== false,
+        },
+        "*"
+      );
+      setExtensionNotice(
+        params.autoScrape === false
+          ? "Opened targeted search tab in Chrome."
+          : `Opened "${params.tabName}" search tab and started scraping in Chrome Extension.`
+      );
+    },
+    []
+  );
+
+  const batchSearchAndScrapeWithExtension = useCallback(
+    (
+      jobs: Array<{
+        url: string;
+        tabName: string;
+        filterHint?: "no-website" | "all";
+      }>
+    ) => {
+      if (!jobs || jobs.length === 0) return;
+      if (jobs.some((j) => j.filterHint === "no-website")) {
+        setContactFilter("no-website");
+      }
+      window.postMessage(
+        {
+          type: "OUTFLOW_BATCH_SEARCH_AND_SCRAPE",
+          jobs: jobs.map((j) => ({ url: j.url, tabName: j.tabName })),
+        },
+        "*"
+      );
+      setExtensionNotice(
+        `Started batch scraping ${jobs.length} search queries across tabs in Chrome Extension.`
+      );
+    },
+    []
+  );
+
   const addTab = useCallback(() => {
     const newTab: TabData = {
       id: crypto.randomUUID(),
@@ -577,6 +632,8 @@ export function useOutflowStore() {
     mergeCampaignsFromExtension,
     syncCampaignsWithExtension,
     dispatchOutreachToExtension,
+    searchAndScrapeWithExtension,
+    batchSearchAndScrapeWithExtension,
     extensionConnected,
     analytics,
     handoffLeads,

@@ -17,6 +17,7 @@ import { KpiBar } from "../analytics/KpiBar";
 import { PipelineChart } from "../analytics/PipelineChart";
 import { ImporterPanel } from "./ImporterPanel";
 import { ManualLeadPanel } from "./ManualLeadPanel";
+import { LeadFinderDrawer } from "./LeadFinderDrawer";
 import { LeadsTable } from "./LeadsTable";
 import { WorkspaceSectionSwitch } from "../outreach/WorkspaceSectionSwitch";
 import { OutreachCampaignSection } from "../outreach/OutreachCampaignSection";
@@ -60,10 +61,12 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
     addTab,
     renameTab,
     deleteTab,
+    batchSearchAndScrapeWithExtension,
   } = store;
 
   const [section, setSection] = useState<WorkspaceSection>("scrape");
   const [isAddingLead, setIsAddingLead] = useState(false);
+  const [isLeadFinderOpen, setIsLeadFinderOpen] = useState(false);
 
   return (
     <main className="max-w-7xl mx-auto px-4 md:px-6 py-8 space-y-6">
@@ -166,6 +169,14 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
 
             <div className="flex items-center gap-2.5 flex-wrap">
               <Button
+                variant={isLeadFinderOpen ? "primary" : "secondary"}
+                size="md"
+                icon={Search01Icon}
+                onClick={() => setIsLeadFinderOpen((prev) => !prev)}
+              >
+                Lead Finder
+              </Button>
+              <Button
                 variant="secondary"
                 size="md"
                 icon={Add01Icon}
@@ -200,11 +211,70 @@ export function Dashboard({ store, onOpenExtension }: DashboardProps) {
             </div>
           </div>
 
+          {isLeadFinderOpen && (
+            <LeadFinderDrawer
+              extensionConnected={extensionConnected}
+              onBatchSearchAndScrape={batchSearchAndScrapeWithExtension}
+              onClose={() => setIsLeadFinderOpen(false)}
+            />
+          )}
+
           {isAddingLead && (
             <ManualLeadPanel
               onAddLead={addManualLead}
               onClose={() => setIsAddingLead(false)}
             />
+          )}
+
+          {analytics.total > 0 && (
+            <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Qualify leads">
+              {[
+                { id: "all" as const, label: "All Leads", count: analytics.total },
+                {
+                  id: "no-website" as const,
+                  label: "No Website",
+                  count: analytics.total - analytics.withWebsite,
+                },
+                {
+                  id: "website" as const,
+                  label: "Has Website",
+                  count: analytics.withWebsite,
+                },
+                {
+                  id: "phone" as const,
+                  label: "Has Phone",
+                  count: analytics.withPhone,
+                },
+                {
+                  id: "email" as const,
+                  label: "Has Email",
+                  count: analytics.withEmail,
+                },
+              ].map((pill) => {
+                const active = contactFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setContactFilter(pill.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[var(--accent-surface)] border-[var(--accent-ink)] text-[var(--text-primary)]"
+                        : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`tabular-nums text-[11px] ${
+                        active ? "text-[var(--accent-ink)] font-semibold" : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           <LeadsTable

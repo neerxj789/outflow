@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   SentIcon,
   Mail01Icon,
@@ -13,7 +13,6 @@ import type {
   TabData,
 } from "../../types/outflow";
 import {
-  OUTREACH_PRESETS,
   buildWhatsAppChatUrl,
   normalizePhoneForWhatsApp,
   renderTemplateMessage,
@@ -42,11 +41,8 @@ export function OutreachCampaignSection({
     activeTabId || tabs[0]?.id || ""
   );
   const [platform, setPlatform] = useState<OutreachPlatform>("whatsapp");
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    OUTREACH_PRESETS[0].id
-  );
-  const [subject, setSubject] = useState(OUTREACH_PRESETS[0].subject);
-  const [message, setMessage] = useState(OUTREACH_PRESETS[0].message);
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
 
   const [isRunning, setIsRunning] = useState(false);
   const stopRef = useRef(false);
@@ -58,12 +54,28 @@ export function OutreachCampaignSection({
       ? tabs.flatMap((t) => t.businesses || [])
       : (tabs.find((t) => t.id === selectedListId) || tabs[0])?.businesses || [];
 
-  const eligibleLeads = leadsInList.filter((b) => {
-    if (platform === "whatsapp") {
-      return Boolean(b.number && b.number.trim());
+  // Deduplicate leads by canonical phone (last 10 digits) or lowercase email so no contact is messaged twice
+  const eligibleLeads = useMemo(() => {
+    const seen = new Set<string>();
+    const unique: typeof leadsInList = [];
+    for (const b of leadsInList) {
+      if (platform === "whatsapp") {
+        const digits = (b.number || "").replace(/\D/g, "");
+        if (digits.length < 7) continue;
+        const key = digits.length > 10 ? digits.slice(-10) : digits;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        unique.push(b);
+      } else {
+        const emailKey = (b.email || "").trim().toLowerCase();
+        if (!emailKey || !emailKey.includes("@")) continue;
+        if (seen.has(emailKey)) continue;
+        seen.add(emailKey);
+        unique.push(b);
+      }
     }
-    return Boolean(b.email && b.email.trim());
-  });
+    return unique;
+  }, [leadsInList, platform]);
 
   // Listen for live execution logs streamed from the Chrome Extension
   useEffect(() => {
@@ -76,7 +88,7 @@ export function OutreachCampaignSection({
         if (Array.isArray(p.logs)) {
           setLogs(p.logs);
         }
-        setIsRunning(p.status === "running");
+        setIsRunning(p.status === "running" || p.status === "paused");
         if (p.statusText) {
           setStatusMessage(p.statusText);
         }
@@ -85,15 +97,6 @@ export function OutreachCampaignSection({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
-
-  const handleTemplateSelect = (templateId: string) => {
-    setSelectedTemplateId(templateId);
-    const preset = OUTREACH_PRESETS.find((p) => p.id === templateId);
-    if (preset) {
-      setSubject(preset.subject);
-      setMessage(preset.message);
-    }
-  };
 
   const appendVariable = (varTag: string) => {
     const spacer = message && !message.endsWith(" ") ? " " : "";
@@ -132,25 +135,22 @@ export function OutreachCampaignSection({
     setIsRunning(true);
     stopRef.current = false;
 
-    // When Chrome extension is connected, run real single-tab WhatsApp / Gmail automation via extension
     if (extensionConnected) {
       setStatusMessage(
         platform === "whatsapp"
-          ? "Opening visible WhatsApp Web tab..."
-          : "Opening visible Gmail tab..."
+          ? "Opening WhatsApp Web tab in current window..."
+          : "Opening Gmail tab in current window..."
       );
       window.postMessage(
         {
           type: "OUTFLOW_START_WHATSAPP_OUTREACH",
           campaign: {
-            id: selectedTemplateId,
-            name:
-              OUTREACH_PRESETS.find((p) => p.id === selectedTemplateId)?.name ||
-              "Direct Outreach",
+            id: "direct-outreach",
+            name: "Direct Outreach",
             defaultCountryCode: "+91",
             delayMinSec: 5,
             delayMaxSec: 10,
-            dailyCap: 100,
+            dailyCap: 80,
             steps: [{ id: "1", messageTemplate: message, isHandoffStep: false }],
           },
           platform,
@@ -163,9 +163,8 @@ export function OutreachCampaignSection({
       return;
     }
 
-    // Fallback when extension is not installed: open one visible tab per lead safely
     setStatusMessage(
-      "Outflow Chrome Extension not detected — install/open the extension sidebar for automated single-tab sending."
+      "Outflow Chrome Extension not detected — install/open the extension sidebar for single-tab automation."
     );
     const initialLogs: OutreachLogEntry[] = eligibleLeads.map((lead) => ({
       id: crypto.randomUUID(),
@@ -297,11 +296,6 @@ export function OutreachCampaignSection({
     })),
   ];
 
-  const templateOptions = OUTREACH_PRESETS.map((p) => ({
-    value: p.id,
-    label: p.name,
-  }));
-
   return (
     <section aria-label="Outreach campaigns" className="space-y-6">
       <Card padding="lg" className="space-y-6">
@@ -311,7 +305,7 @@ export function OutreachCampaignSection({
               Outreach Campaigns
             </h2>
             <div className="text-xs text-[var(--text-muted)] mt-1">
-              Select your list, choose WhatsApp or Email, personalize your message, and send outreach.
+              Select your list, choose WhatsApp or Email, compose your message, and launch outreach.
             </div>
           </div>
 
@@ -343,33 +337,19 @@ export function OutreachCampaignSection({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-              Target Lead List
-            </label>
-            <Dropdown
-              ariaLabel="Select Target List"
-              value={selectedListId}
-              onChange={setSelectedListId}
-              options={listOptions}
-            />
-            <div className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-              {eligibleLeads.length} of {leadsInList.length} contacts have a valid{" "}
-              {platform === "whatsapp" ? "phone number" : "email address"}.
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-              Message Template Preset (4-5 options)
-            </label>
-            <Dropdown
-              ariaLabel="Select Template Preset"
-              value={selectedTemplateId}
-              onChange={handleTemplateSelect}
-              options={templateOptions}
-            />
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-[var(--text-secondary)]">
+            Target Lead List
+          </label>
+          <Dropdown
+            ariaLabel="Select Target List"
+            value={selectedListId}
+            onChange={setSelectedListId}
+            options={listOptions}
+          />
+          <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+            {eligibleLeads.length} unique contact(s) with a valid{" "}
+            {platform === "whatsapp" ? "phone number" : "email address"}.
           </div>
         </div>
 
@@ -381,7 +361,7 @@ export function OutreachCampaignSection({
             <Input
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="Creative design & video production support for {{name}}"
+              placeholder="Write your email subject..."
             />
           </div>
         )}
@@ -396,28 +376,28 @@ export function OutreachCampaignSection({
               <button
                 type="button"
                 onClick={() => appendVariable("{{name}}")}
-                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {"{{name}}"}
               </button>
               <button
                 type="button"
                 onClick={() => appendVariable("{{website}}")}
-                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {"{{website}}"}
               </button>
               <button
                 type="button"
                 onClick={() => appendVariable("{{number}}")}
-                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {"{{number}}"}
               </button>
               <button
                 type="button"
                 onClick={() => appendVariable("{{email}}")}
-                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="px-2 py-0.5 rounded bg-[var(--bg-surface-alt)] border border-[var(--border-hairline)] hover:border-[var(--accent-ink)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {"{{email}}"}
               </button>
@@ -428,8 +408,8 @@ export function OutreachCampaignSection({
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={4}
-            className="w-full p-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-hairline)] focus:border-[var(--accent-ink)] text-sm text-[var(--text-primary)] outline-none resize-y font-sans leading-relaxed"
-            placeholder="Type your message here..."
+            className="w-full p-3.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-hairline)] focus:border-[var(--accent-ink)] text-sm text-[var(--text-primary)] outline-none resize-y leading-relaxed"
+            placeholder="Write your outreach message..."
           />
         </div>
 
@@ -442,13 +422,13 @@ export function OutreachCampaignSection({
         )}
 
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)] flex-wrap">
-          <div className="text-xs text-[var(--text-muted)] font-mono">
+          <div className="text-xs text-[var(--text-muted)] tabular-nums">
             {isRunning ? (
               <span className="text-[var(--accent-ink)] animate-pulse">
                 Outreach running...
               </span>
             ) : (
-              <span>Ready to send to {eligibleLeads.length} contacts</span>
+              <span>Ready to send to {eligibleLeads.length} unique contact(s)</span>
             )}
           </div>
 
@@ -497,13 +477,13 @@ export function OutreachCampaignSection({
             <span className="text-sm font-semibold text-[var(--text-primary)]">
               Execution Log
             </span>
-            <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+            <span className="text-xs text-[var(--text-muted)] tabular-nums">
               ({logs.length} entries)
             </span>
           </div>
 
           {logs.some((l) => l.status === "sending") && (
-            <span className="text-xs font-mono text-[var(--accent-ink)] animate-pulse">
+            <span className="text-xs text-[var(--accent-ink)] animate-pulse">
               Sending in progress...
             </span>
           )}
@@ -514,7 +494,7 @@ export function OutreachCampaignSection({
             Click "Send Outreach" above to start sending. Real-time delivery logs will appear here.
           </div>
         ) : (
-          <div className="space-y-1.5 max-h-72 overflow-y-auto font-mono text-xs">
+          <div className="space-y-1.5 max-h-72 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-xs tabular-nums">
             {logs.map((log) => {
               if (log.status === "sending") {
                 return (
