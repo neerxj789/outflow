@@ -975,13 +975,13 @@ button.is-clicked:not(:disabled) {
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s ease, background-color 0.12s ease;
+  opacity: 0.55;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
 .tab-pill:hover .tab-pill-close,
 .tab-pill.active .tab-pill-close {
-  opacity: 0.8;
+  opacity: 0.9;
 }
 
 .tab-pill-close:hover {

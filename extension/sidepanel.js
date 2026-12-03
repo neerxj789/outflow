@@ -653,18 +653,17 @@ function renderScrapeTabsStrip(scrapeTabs, activeTabId, allLeadsCount) {
 
     pill.append(labelSpan, countSpan);
 
-    if ((scrapeTabs || []).length > 1) {
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "tab-pill-close";
-      closeBtn.title = `Remove ${t.name}`;
-      closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-      closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        chrome.runtime.sendMessage({ type: "DELETE_SCRAPE_TAB", tabId: t.id });
-      });
-      pill.appendChild(closeBtn);
-    }
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "tab-pill-close";
+    closeBtn.title = `Delete ${t.name}`;
+    closeBtn.setAttribute("aria-label", `Delete ${t.name}`);
+    closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      chrome.runtime.sendMessage({ type: "DELETE_SCRAPE_TAB", tabId: t.id });
+    });
+    pill.appendChild(closeBtn);
 
     pill.addEventListener("click", () => {
       chrome.runtime.sendMessage({ type: "SELECT_SCRAPE_TAB", tabId: t.id });
@@ -1361,15 +1360,23 @@ finderCopyAllBtn?.addEventListener("click", async () => {
   }
 });
 
-finderScrapeBatchBtn?.addEventListener("click", () => {
+finderScrapeBatchBtn?.addEventListener("click", async () => {
   const selected = generatedFinderJobs.filter((j) => !deselectedJobUrls.has(j.url));
   if (selected.length === 0) return;
 
   activeLeadFilter = "all";
+  let windowId = null;
+  try {
+    const win = await chrome.windows.getCurrent();
+    windowId = win?.id || null;
+  } catch {
+    // ignore
+  }
 
   chrome.runtime.sendMessage(
     {
       type: "BATCH_SEARCH_AND_SCRAPE",
+      windowId,
       jobs: selected.map((j) => ({
         url: j.url,
         tabName: j.tabName,
@@ -1416,8 +1423,17 @@ scanLinksCheckbox?.addEventListener("change", () => {
   });
 });
 
-startBtn?.addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "START_SCRAPE" });
+startBtn?.addEventListener("click", async () => {
+  let tabId = null;
+  let windowId = null;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    tabId = tab?.id || null;
+    windowId = tab?.windowId || null;
+  } catch {
+    // fallback in background
+  }
+  chrome.runtime.sendMessage({ type: "START_SCRAPE", tabId, windowId });
 });
 
 pauseScrapeBtn?.addEventListener("click", () => {
@@ -1746,7 +1762,7 @@ function renderOutreachState(data) {
   }
 }
 
-sendOutreachBtn?.addEventListener("click", () => {
+sendOutreachBtn?.addEventListener("click", async () => {
   const listId = outreachListDropdown?.getValue() || "all";
   const subject = outreachSubject?.value || "";
   const message = outreachMessage?.value || "";
@@ -1769,12 +1785,21 @@ sendOutreachBtn?.addEventListener("click", () => {
 
   if (outreachErrorBar) outreachErrorBar.hidden = true;
 
+  let windowId = null;
+  try {
+    const win = await chrome.windows.getCurrent();
+    windowId = win?.id || null;
+  } catch {
+    // ignore
+  }
+
   chrome.runtime.sendMessage({
     type: "START_OUTREACH",
     platform: currentPlatform,
     listId,
     subject,
     message,
+    windowId,
   });
 });
 

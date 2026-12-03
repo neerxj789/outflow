@@ -1,6 +1,11 @@
 (() => {
-  if (window.__OUTFLOW_CONTENT_LOADED__) return;
-  window.__OUTFLOW_CONTENT_LOADED__ = true;
+  if (window.__OUTFLOW_CONTENT_HANDLER__) {
+    try {
+      chrome.runtime.onMessage.removeListener(window.__OUTFLOW_CONTENT_HANDLER__);
+    } catch {
+      // ignore stale listener cleanup errors
+    }
+  }
 
   function cleanText(str) {
     return (str || "").replace(/\s+/g, " ").trim();
@@ -69,6 +74,7 @@
       u.includes("google.com/advanced_search") ||
       u.includes("google.com/setprefs") ||
       u.includes("google.com/intl/") ||
+      u.includes("maps.google.com/help") ||
       u.includes("schema.org") ||
       u.includes("w3.org") ||
       u.includes("/sharer") ||
@@ -86,15 +92,86 @@
       u.includes("x.com/intent") ||
       u.includes("linkedin.com/share") ||
       u.includes("wa.me/?text=") ||
-      u.includes("api.whatsapp.com/send")
+      u.includes("api.whatsapp.com/send?text=")
+    );
+  }
+
+  function isGoogleInternalHost(url) {
+    try {
+      const h = new URL(url).hostname.toLowerCase();
+      return (
+        h === "google.com" ||
+        h.endsWith(".google.com") ||
+        /^google\.[a-z.]+$/i.test(h) ||
+        /\.google\.[a-z.]+$/i.test(h) ||
+        h === "goo.gl" ||
+        h.endsWith(".goo.gl") ||
+        h === "g.page"
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function isBingInternalHost(url) {
+    try {
+      const u = new URL(url);
+      const h = u.hostname.toLowerCase();
+      return (
+        (h === "bing.com" || h.endsWith(".bing.com")) &&
+        !u.pathname.startsWith("/ck/")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function isSocialProfileHost(hostname) {
+    const h = hostname.toLowerCase().replace(/^www\./, "");
+    return [
+      "facebook.com",
+      "fb.com",
+      "instagram.com",
+      "linkedin.com",
+      "twitter.com",
+      "x.com",
+      "youtube.com",
+      "youtu.be",
+      "tiktok.com",
+      "pinterest.com",
+      "threads.net",
+      "github.com",
+      "dribbble.com",
+      "behance.net",
+      "wa.me",
+      "t.me",
+    ].some((domain) => h === domain || h.endsWith("." + domain));
+  }
+
+  function isSearchEnginePage() {
+    const h = window.location.hostname.toLowerCase();
+    const p = window.location.pathname.toLowerCase();
+    return (
+      (/google\./.test(h) && (p.startsWith("/search") || p === "/")) ||
+      (/bing\.com/.test(h) && p.startsWith("/search")) ||
+      (/duckduckgo\.com/.test(h) && window.location.search.includes("q="))
+    );
+  }
+
+  function isGoogleMapsPage() {
+    const h = window.location.hostname.toLowerCase();
+    const p = window.location.pathname.toLowerCase();
+    return (
+      (/google\./.test(h) && p.startsWith("/maps")) ||
+      h.startsWith("maps.google.")
     );
   }
 
   function extractEmailFromText(text) {
     if (!text) return "";
     const decoded = text
-      .replace(/&#64;/g, "@")
-      .replace(/&#46;/g, ".")
+      .replace(/&#64;|%40/gi, "@")
+      .replace(/&#46;/gi, ".")
       .replace(/\s*\[at\]\s*/gi, "@")
       .replace(/\s*\(at\)\s*/gi, "@")
       .replace(/\s*\[dot\]\s*/gi, ".")
@@ -111,9 +188,15 @@
         !lower.endsWith(".jpeg") &&
         !lower.endsWith(".webp") &&
         !lower.endsWith(".svg") &&
+        !lower.endsWith(".gif") &&
+        !lower.endsWith(".css") &&
+        !lower.endsWith(".js") &&
         !lower.includes("sentry.io") &&
         !lower.includes("example.com") &&
-        !lower.includes("wixpress.com")
+        !lower.includes("domain.com") &&
+        !lower.includes("wixpress.com") &&
+        !lower.includes("@2x") &&
+        !lower.includes("@3x")
       ) {
         return candidate;
       }
@@ -123,8 +206,10 @@
 
   function extractPhoneFromText(text) {
     if (!text) return "";
-    const trimmed = text.trim();
-    if (/^https?:\/\//i.test(trimmed)) return "";
+    const trimmed = text
+      .replace(/[\u200e\u200f\u202a-\u202e]/g, " ")
+      .trim();
+    if (!trimmed || /^https?:\/\//i.test(trimmed)) return "";
 
     const segments = trimmed
       .split(/[\u00b7\u2022|\n\r]/)
@@ -132,7 +217,7 @@
       .filter(Boolean);
 
     for (const seg of segments) {
-      if (!/[a-zA-Z]{5,}/.test(seg)) {
+      if (!/[a-zA-Z]{6,}/.test(seg)) {
         const phoneOnlyMatch = seg.match(/\+?\d[\d\s().-]{6,18}\d/);
         if (phoneOnlyMatch) {
           const candidate = phoneOnlyMatch[0].trim();
@@ -157,14 +242,8 @@
       if (digits.length >= 10 && digits.length <= 12) return indianMobile[0].trim();
     }
 
-    const landline = trimmed.match(/\b0\d{2,4}[-.\s]?\d{6,8}\b/);
-    if (landline) {
-      const digits = landline[0].replace(/\D/g, "");
-      if (digits.length >= 8 && digits.length <= 12) return landline[0].trim();
-    }
-
     const intlPlus = trimmed.match(
-      /\+\d{1,4}[-.\s]?\(?\d{1,5}\)?[-.\s]?\d{2,5}[-.\s]?\d{2,5}\b/
+      /\+\d{1,4}[-.\s]?\(?\d{1,5}\)?[-.\s]?\d{2,5}[-.\s]?\d{2,5}(?:[-.\s]?\d{1,4})?\b/
     );
     if (intlPlus) {
       const digits = intlPlus[0].replace(/\D/g, "");
@@ -175,6 +254,12 @@
     if (usPhone) {
       const digits = usPhone[0].replace(/\D/g, "");
       if (digits.length === 10) return usPhone[0].trim();
+    }
+
+    const landline = trimmed.match(/\b0\d{2,4}[-.\s]?\d{6,8}\b/);
+    if (landline) {
+      const digits = landline[0].replace(/\D/g, "");
+      if (digits.length >= 8 && digits.length <= 12) return landline[0].trim();
     }
 
     return "";
@@ -225,12 +310,15 @@
     if (!el) return "";
     const mailto = el.querySelector('a[href^="mailto:"]');
     if (mailto) {
-      const addr = mailto
-        .getAttribute("href")
-        .replace(/^mailto:/i, "")
-        .split("?")[0]
-        .trim();
-      if (addr.includes("@")) return addr;
+      try {
+        const addr = decodeURIComponent(mailto.getAttribute("href") || "")
+          .replace(/^mailto:/i, "")
+          .split("?")[0]
+          .trim();
+        if (addr.includes("@")) return addr;
+      } catch {
+        // ignore malformed URI
+      }
     }
 
     const cfEl = el.querySelector("[data-cfemail]");
@@ -239,60 +327,83 @@
       if (decoded) return decoded;
     }
 
-    return extractEmailFromText(el.innerText || el.textContent || "");
+    const fromInner = extractEmailFromText(el.innerText || "");
+    if (fromInner) return fromInner;
+    return extractEmailFromText(el.textContent || "");
   }
 
   function extractPhoneFromElement(el) {
     if (!el) return "";
     const tel = el.querySelector('a[href^="tel:"]');
     if (tel) {
-      const num = tel.getAttribute("href").replace(/^tel:/i, "").trim();
+      const num = decodeURIComponent(tel.getAttribute("href") || "")
+        .replace(/^tel:/i, "")
+        .trim();
       if (num.replace(/\D/g, "").length >= 7) return num;
     }
-    return extractPhoneFromText(el.innerText || el.textContent || "");
-  }
 
-  function isGoogleInternalHost(url) {
-    try {
-      const h = new URL(url).hostname.toLowerCase();
-      return (
-        h === "google.com" ||
-        h.endsWith(".google.com") ||
-        /^google\.[a-z.]+$/i.test(h) ||
-        /\.google\.[a-z.]+$/i.test(h) ||
-        h === "goo.gl" ||
-        h.endsWith(".goo.gl") ||
-        h === "g.page"
-      );
-    } catch {
-      return false;
+    // Google Maps detail phone item or WhatsApp click-to-chat links
+    const waOrMapPhone = el.querySelector(
+      'button[data-item-id^="phone:"], [data-item-id^="phone:tel:"], a[href*="wa.me/"], a[href*="api.whatsapp.com/send"]'
+    );
+    if (waOrMapPhone) {
+      const itemId = waOrMapPhone.getAttribute("data-item-id") || "";
+      if (itemId.includes("phone:")) {
+        const raw = itemId.replace(/^phone:(tel:)?/i, "").trim();
+        if (raw.replace(/\D/g, "").length >= 7) return raw;
+      }
+      const href = waOrMapPhone.getAttribute("href") || "";
+      const waDigits = href.match(/(?:wa\.me\/|phone=)(\+?\d{8,15})/);
+      if (waDigits?.[1]) return waDigits[1];
+      const aria = waOrMapPhone.getAttribute("aria-label") || "";
+      const fromAria = extractPhoneFromText(aria);
+      if (fromAria) return fromAria;
     }
+
+    const phoneAria = el.querySelector('[aria-label*="Phone:" i]');
+    if (phoneAria) {
+      const extracted = extractPhoneFromText(
+        phoneAria.getAttribute("aria-label") || ""
+      );
+      if (extracted) return extracted;
+    }
+
+    const fromInner = extractPhoneFromText(el.innerText || "");
+    if (fromInner) return fromInner;
+    return extractPhoneFromText(el.textContent || "");
   }
 
   function extractSourceLinkFromElement(el) {
-    // 1. On Google Maps cards, prefer explicit Website CTA button first
+    // 1. On Google Maps cards / place details, prefer explicit Website CTA button first
     const mapsWebsiteBtn = el.querySelector(
-      'a[data-value="Website"][href], a[aria-label*="Website" i][href], a[data-tooltip*="website" i][href]'
+      'a[data-value="Website"][href], a[data-item-id="authority"][href], a[aria-label*="Website" i][href], a[data-tooltip*="website" i][href], a.lcr4fd[href]'
     );
     if (mapsWebsiteBtn) {
       const websiteUrl = unwrapRedirectUrl(mapsWebsiteBtn.getAttribute("href") || "");
-      if (websiteUrl && !isIgnoredLink(websiteUrl) && !isGoogleInternalHost(websiteUrl)) {
+      if (
+        websiteUrl &&
+        !isIgnoredLink(websiteUrl) &&
+        !isGoogleInternalHost(websiteUrl)
+      ) {
         return websiteUrl;
       }
     }
 
-    // 2. On Google Search results, prefer the primary heading link (a wrapping h3 or jsname="UWckNb")
+    // 2. On Search results, prefer the primary heading anchor
     const primaryHeadingAnchor =
       el.querySelector('a[jsname="UWckNb"][href]') ||
-      el.querySelector("h3")?.closest("a[href]") ||
-      el.querySelector("a:has(h3)[href]");
+      el.querySelector("h3, h2")?.closest("a[href]") ||
+      el.querySelector("a:has(h3)[href], a:has(h2)[href]");
     if (primaryHeadingAnchor) {
-      const primaryUrl = unwrapRedirectUrl(primaryHeadingAnchor.getAttribute("href") || "");
+      const primaryUrl = unwrapRedirectUrl(
+        primaryHeadingAnchor.getAttribute("href") || ""
+      );
       if (
         primaryUrl &&
         !isIgnoredLink(primaryUrl) &&
         !isSocialShareOrNavNoise(primaryUrl) &&
-        !isGoogleInternalHost(primaryUrl)
+        !isGoogleInternalHost(primaryUrl) &&
+        !isBingInternalHost(primaryUrl)
       ) {
         return primaryUrl;
       }
@@ -307,10 +418,7 @@
       if (!url || isIgnoredLink(url) || isSocialShareOrNavNoise(url)) continue;
 
       const lower = url.toLowerCase();
-      if (
-        !isGoogleInternalHost(url) &&
-        !lower.includes("bing.com/search")
-      ) {
+      if (!isGoogleInternalHost(url) && !isBingInternalHost(url)) {
         return url;
       }
 
@@ -323,7 +431,12 @@
 
     if (el.tagName === "A" && el.getAttribute("href")) {
       const direct = unwrapRedirectUrl(el.getAttribute("href"));
-      if (direct && !isIgnoredLink(direct) && !isGoogleInternalHost(direct)) {
+      if (
+        direct &&
+        !isIgnoredLink(direct) &&
+        !isGoogleInternalHost(direct) &&
+        !isBingInternalHost(direct)
+      ) {
         return direct;
       }
     }
@@ -338,7 +451,9 @@
       if (label.length >= 2) return label;
     }
 
-    const heading = el.querySelector("h1, h2, h3, h4, [role='heading']");
+    const heading = el.querySelector(
+      "h1, h2, h3, h4, [role='heading'], .qBF1Pd, .fontHeadlineSmall"
+    );
     if (heading) {
       const text = cleanText(heading.innerText || heading.textContent);
       if (text.length >= 2 && text.length <= 140) return text;
@@ -394,116 +509,194 @@
     );
   }
 
-  function findCandidateContainers() {
-    const candidates = new Set();
+  function extractGoogleMapsSinglePlace() {
+    const h1 = document.querySelector("h1.DUwDvf, h1[class*='fontHeadlineLarge']");
+    const mainPane =
+      h1?.closest('div[role="main"], div.m6QErb, div.bJzME') ||
+      document.querySelector('div[role="main"]');
+    if (!h1 && !mainPane) return null;
 
-    // 1. Google Maps feed items
-    document.querySelectorAll('[role="feed"] > div').forEach((node) => {
-      if (node.querySelector("a[href]")) candidates.add(node);
+    const name = cleanText(h1?.innerText || h1?.textContent || "");
+    if (!name || name.toLowerCase() === "results") return null;
+
+    const scope = mainPane || document.body;
+    const websiteEl = scope.querySelector(
+      'a[data-item-id="authority"][href], a[data-value="Website"][href], a[aria-label^="Website:" i][href]'
+    );
+    const websiteUrl = websiteEl
+      ? unwrapRedirectUrl(websiteEl.getAttribute("href") || "")
+      : "";
+    const number = extractPhoneFromElement(scope);
+    const email = extractEmailFromElement(scope);
+
+    return {
+      name,
+      email: email || "",
+      number: number || "",
+      sourceLink:
+        websiteUrl && !isGoogleInternalHost(websiteUrl)
+          ? websiteUrl
+          : window.location.href,
+    };
+  }
+
+  function findGoogleMapsContainers() {
+    const cards = new Set();
+
+    // Primary card wrapper in Google Maps list results
+    document.querySelectorAll("div.Nv2PK").forEach((node) => {
+      cards.add(node);
     });
 
-    // 2. Google Search result blocks (skip People Also Ask & multi-result wrappers)
-    document
-      .querySelectorAll("div.g, div[data-sokoban-container], div.tF2Cxc, div.N54PNb, div.MjjYud > div")
-      .forEach((node) => {
-        if (node.closest('[data-initq], [jsname="Cpkphb"], .related-question-pair')) {
-          return;
-        }
-        if (node.matches("div.MjjYud > div") && node.querySelector("div.g, div.tF2Cxc, div.N54PNb")) {
-          return;
-        }
-        if (node.querySelectorAll("h3").length !== 1) return;
-        if (node.querySelector("a[href]") && node.querySelector("h3")) {
-          candidates.add(node);
-        }
-      });
-
-    // 3. Semantic tables (outside nav/footer)
-    if (candidates.size < 2) {
-      document.querySelectorAll("table tbody tr").forEach((tr) => {
-        if (!isChromeNoise(tr) && cleanText(tr.innerText).length > 3) {
-          candidates.add(tr);
-        }
+    if (cards.size === 0) {
+      document.querySelectorAll('[role="feed"] a.hfpxzc[href]').forEach((anchor) => {
+        const card =
+          anchor.closest('[role="feed"] > div') || anchor.parentElement;
+        if (card) cards.add(card);
       });
     }
 
-    // 4. Generic repeating sibling detector (excluding nav/header/footer chrome)
-    if (candidates.size < 2) {
-      const allParents = document.querySelectorAll("main, section, ul, ol, div");
-      let bestGroup = [];
-      let bestScore = 0;
+    if (cards.size === 0) {
+      document.querySelectorAll('[role="feed"] > div').forEach((node) => {
+        if (node.querySelector("a[href]")) cards.add(node);
+      });
+    }
 
-      for (const parent of allParents) {
-        if (isChromeNoise(parent)) continue;
+    return Array.from(cards);
+  }
 
-        const children = Array.from(parent.children).filter(
-          (ch) =>
-            !["SCRIPT", "STYLE", "NAV", "HEADER", "FOOTER"].includes(ch.tagName) &&
-            !isChromeNoise(ch)
-        );
-        if (children.length < 3 || children.length > 250) continue;
+  function findSearchEngineContainers() {
+    const seenAnchors = new Set();
+    const blocks = [];
+    const seenBlocks = new Set();
 
-        const withExternalOrRichLinks = children.filter((ch) => {
-          const text = cleanText(ch.innerText);
-          if (text.length < 4 || text.length > 1500) return false;
-          const anchor = ch.querySelector("a[href]") || (ch.tagName === "A" ? ch : null);
-          if (!anchor) return false;
-          const href = unwrapRedirectUrl(anchor.getAttribute("href") || "");
-          return Boolean(href && !isIgnoredLink(href));
-        });
+    // Google organic results: handle desktop, narrow/mobile SERP, and results with sitelinks (multiple h3s)
+    const anchors = Array.from(
+      document.querySelectorAll(
+        'a[jsname="UWckNb"][href], #search a:has(h3)[href], #rso a:has(h3)[href], li.b_algo h2 a[href]'
+      )
+    );
 
-        // Score higher if items contain external links, emails, or phones
-        let externalHits = 0;
-        for (const item of withExternalOrRichLinks) {
-          const link = extractSourceLinkFromElement(item);
-          if (link) {
+    for (const a of anchors) {
+      if (a.closest('[data-initq], [jsname="Cpkphb"], .related-question-pair')) {
+        continue;
+      }
+      const rawUrl = unwrapRedirectUrl(a.getAttribute("href") || "");
+      if (
+        !rawUrl ||
+        isIgnoredLink(rawUrl) ||
+        isGoogleInternalHost(rawUrl) ||
+        isBingInternalHost(rawUrl)
+      ) {
+        continue;
+      }
+      if (seenAnchors.has(rawUrl)) continue;
+      seenAnchors.add(rawUrl);
+
+      const block =
+        a.closest(
+          "div.tF2Cxc, div.N54PNb, div.g, div[data-sokoban-container], li.b_algo, div.MjjYud > div"
+        ) || a.parentElement?.parentElement;
+
+      if (block && !seenBlocks.has(block)) {
+        seenBlocks.add(block);
+        blocks.push(block);
+      } else if (!block) {
+        blocks.push(a);
+      }
+    }
+
+    return blocks;
+  }
+
+  function findCandidateContainers() {
+    // 1. Google Maps specialized extraction
+    if (isGoogleMapsPage()) {
+      return findGoogleMapsContainers();
+    }
+
+    // 2. Search Engine results (Google / Bing)
+    if (isSearchEnginePage()) {
+      const searchBlocks = findSearchEngineContainers();
+      if (searchBlocks.length > 0) return searchBlocks;
+    }
+
+    const candidates = new Set();
+
+    // 3. Semantic tables (outside nav/footer)
+    document.querySelectorAll("table tbody tr").forEach((tr) => {
+      if (!isChromeNoise(tr) && cleanText(tr.innerText).length > 3) {
+        candidates.add(tr);
+      }
+    });
+    if (candidates.size >= 2) {
+      return Array.from(candidates);
+    }
+
+    // 4. Generic repeating sibling detector ONLY when rows look like external directory listings or contact cards
+    const allParents = document.querySelectorAll("main, section, ul, ol, div");
+    let bestGroup = [];
+    let bestScore = 0;
+
+    for (const parent of allParents) {
+      if (isChromeNoise(parent)) continue;
+
+      const children = Array.from(parent.children).filter(
+        (ch) =>
+          !["SCRIPT", "STYLE", "NAV", "HEADER", "FOOTER"].includes(ch.tagName) &&
+          !isChromeNoise(ch)
+      );
+      if (children.length < 3 || children.length > 250) continue;
+
+      const richChildren = children.filter((ch) => {
+        const text = cleanText(ch.innerText);
+        if (text.length < 4 || text.length > 1500) return false;
+        const hasExternalLink = Boolean(
+          (() => {
+            const link = extractSourceLinkFromElement(ch);
+            if (!link) return false;
             try {
-              if (new URL(link).hostname !== window.location.hostname) {
-                externalHits += 2;
-              } else {
-                externalHits += 1;
-              }
+              const host = new URL(link).hostname;
+              return (
+                host !== window.location.hostname &&
+                !isSocialProfileHost(host)
+              );
             } catch {
-              externalHits += 1;
+              return false;
             }
-          }
-          if (extractEmailFromElement(item) || extractPhoneFromElement(item)) {
-            externalHits += 3;
+          })()
+        );
+        const hasContact = Boolean(
+          extractEmailFromElement(ch) || extractPhoneFromElement(ch)
+        );
+        return hasExternalLink || hasContact;
+      });
+
+      let score = 0;
+      for (const item of richChildren) {
+        const link = extractSourceLinkFromElement(item);
+        if (link) {
+          try {
+            if (new URL(link).hostname !== window.location.hostname) {
+              score += 2;
+            }
+          } catch {
+            // ignore
           }
         }
-
-        if (withExternalOrRichLinks.length >= 3 && externalHits > bestScore) {
-          bestScore = externalHits;
-          bestGroup = withExternalOrRichLinks;
+        if (extractEmailFromElement(item) || extractPhoneFromElement(item)) {
+          score += 3;
         }
       }
 
-      bestGroup.forEach((n) => candidates.add(n));
+      if (richChildren.length >= 3 && score > bestScore) {
+        bestScore = score;
+        bestGroup = richChildren;
+      }
     }
 
+    bestGroup.forEach((n) => candidates.add(n));
     return Array.from(candidates);
-  }
-
-  function isSocialProfileHost(hostname) {
-    const h = hostname.toLowerCase().replace(/^www\./, "");
-    return [
-      "facebook.com",
-      "fb.com",
-      "instagram.com",
-      "linkedin.com",
-      "twitter.com",
-      "x.com",
-      "youtube.com",
-      "youtu.be",
-      "tiktok.com",
-      "pinterest.com",
-      "threads.net",
-      "github.com",
-      "dribbble.com",
-      "behance.net",
-      "wa.me",
-      "t.me",
-    ].some((domain) => h === domain || h.endsWith("." + domain));
   }
 
   function isGenericCtaText(text) {
@@ -531,6 +724,7 @@
 
   function extractStaticExternalLinks() {
     const scope = document.querySelector("main, article") || document.body;
+    if (!scope) return [];
     const anchors = Array.from(scope.querySelectorAll("a[href]"));
     const currentHost = window.location.hostname;
     const items = [];
@@ -539,7 +733,15 @@
     for (const a of anchors) {
       if (isChromeNoise(a)) continue;
       const url = unwrapRedirectUrl(a.getAttribute("href") || "");
-      if (!url || isIgnoredLink(url) || isSocialShareOrNavNoise(url)) continue;
+      if (
+        !url ||
+        isIgnoredLink(url) ||
+        isSocialShareOrNavNoise(url) ||
+        isGoogleInternalHost(url) ||
+        isBingInternalHost(url)
+      ) {
+        continue;
+      }
 
       let parsed;
       try {
@@ -548,19 +750,14 @@
         continue;
       }
 
-      // Only collect external destination links on static link pages
       if (parsed.hostname === currentHost) continue;
+      if (isSocialProfileHost(parsed.hostname)) continue;
       if (seenUrls.has(url)) continue;
 
       const row = a.closest("li, tr, p, article, section, div") || a;
       const rawAnchorText = cleanText(
         a.innerText || a.textContent || a.getAttribute("aria-label") || ""
       );
-
-      // Skip icon-only social links that have no readable business label
-      if (isSocialProfileHost(parsed.hostname) && rawAnchorText.length < 3) {
-        continue;
-      }
 
       let name = "";
       if (
@@ -577,16 +774,7 @@
         if (headingText.length >= 2 && !isGenericCtaText(headingText)) {
           name = headingText.slice(0, 120);
         } else {
-          const rowText = cleanText(row.innerText || row.textContent || "");
-          const cleanedRowText = rowText
-            .replace(rawAnchorText, "")
-            .replace(/https?:\/\/\S+/gi, "")
-            .trim();
-          if (cleanedRowText.length >= 2 && cleanedRowText.length <= 100) {
-            name = cleanedRowText;
-          } else {
-            name = parsed.hostname.replace(/^www\./, "");
-          }
+          name = parsed.hostname.replace(/^www\./, "");
         }
       }
 
@@ -599,13 +787,10 @@
         email,
         number,
         sourceLink: url,
-        isSocial: isSocialProfileHost(parsed.hostname),
       });
     }
 
-    const nonSocial = items.filter((i) => !i.isSocial);
-    const chosen = nonSocial.length >= 2 ? nonSocial : items;
-    return chosen.map(({ isSocial: _ignored, ...rest }) => rest);
+    return items;
   }
 
   function extractCurrentSiteContact() {
@@ -622,6 +807,7 @@
       titleText ||
       window.location.hostname.replace(/^www\./, "");
 
+    const headerEl = document.querySelector("header");
     const footerEl = document.querySelector("footer");
     const contactSection = document.querySelector(
       '[id*="contact" i], [class*="contact" i]'
@@ -631,15 +817,16 @@
       jsonLd.email ||
       extractEmailFromElement(contactSection) ||
       extractEmailFromElement(footerEl) ||
+      extractEmailFromElement(headerEl) ||
       extractEmailFromElement(document.body);
 
     const number =
       jsonLd.number ||
       extractPhoneFromElement(contactSection) ||
       extractPhoneFromElement(footerEl) ||
+      extractPhoneFromElement(headerEl) ||
       extractPhoneFromElement(document.body);
 
-    // Prioritize /contact pages before /about pages for background enrichment
     let contactPageUrl = "";
     let aboutPageUrl = "";
     if (!email || !number) {
@@ -650,11 +837,11 @@
         try {
           const u = new URL(href);
           if (u.hostname !== window.location.hostname) continue;
-          if (/\/(contact|contact-us|reach-us|get-in-touch)\b/i.test(u.pathname)) {
+          if (/\/(contact|contact-us|reach-us|get-in-touch|connect)\b/i.test(u.pathname)) {
             contactPageUrl = u.href;
             break;
           }
-          if (!aboutPageUrl && /\/(about|about-us|support)\b/i.test(u.pathname)) {
+          if (!aboutPageUrl && /\/(about|about-us|support|team)\b/i.test(u.pathname)) {
             aboutPageUrl = u.href;
           }
         } catch {
@@ -673,6 +860,36 @@
   }
 
   function extractVisibleLeads() {
+    // 1. Google Maps single place pane (when search opens directly onto 1 business)
+    if (isGoogleMapsPage()) {
+      const singlePlace = extractGoogleMapsSinglePlace();
+      const mapContainers = findGoogleMapsContainers();
+
+      if (mapContainers.length > 0) {
+        const mapLeads = [];
+        for (const el of mapContainers) {
+          const name = extractNameFromElement(el);
+          const email = extractEmailFromElement(el);
+          const number = extractPhoneFromElement(el);
+          const sourceLink = extractSourceLinkFromElement(el);
+          if (!name && !email && !number && !sourceLink) continue;
+          mapLeads.push({
+            name: name || sourceLink || number || "Maps Listing",
+            email: email || "",
+            number: number || "",
+            sourceLink: sourceLink || window.location.href,
+          });
+        }
+        if (mapLeads.length > 0) return mapLeads;
+      }
+
+      if (singlePlace) {
+        return [singlePlace];
+      }
+      return [];
+    }
+
+    // 2. Search engines & structured lists / directories
     const containers = findCandidateContainers();
     const extracted = [];
 
@@ -685,15 +902,11 @@
       if (!name && !email && !number) continue;
       if (!sourceLink && !email && !number) continue;
 
-      // Filter out pure internal navigation fragments if there is no email/number and same-origin
       if (!email && !number && sourceLink) {
         try {
           const u = new URL(sourceLink);
           const isSameHost = u.hostname === window.location.hostname;
-          const isDirectoryEntry =
-            u.pathname.includes("/maps/place/") ||
-            containers.length >= 5;
-          if (isSameHost && !isDirectoryEntry) {
+          if (isSameHost && !u.pathname.includes("/maps/place/")) {
             continue;
           }
         } catch {
@@ -709,32 +922,37 @@
       });
     }
 
+    if (isSearchEnginePage()) {
+      if (extracted.length > 0) return extracted;
+      const staticSearch = extractStaticExternalLinks();
+      return staticSearch;
+    }
+
     if (extracted.length >= 2) {
       return extracted;
     }
 
-    // Check static external links (e.g. directories, link lists, search snippets)
-    const staticLinks = extractStaticExternalLinks();
+    // 3. Regular standalone business / portfolio / SaaS / WordPress websites:
+    // Extract the website's own business identity + email + phone + /contact page!
     const siteLead = extractCurrentSiteContact();
     const hasSiteContact = Boolean(
       siteLead.email || siteLead.number || siteLead.contactPageUrl
     );
-
-    // If page looks like a directory / link list (3+ external non-social links), prefer those links
-    if (staticLinks.length >= 3) {
-      return staticLinks;
-    }
-
-    // Otherwise if this is a single business/personal site with contact info or /contact page, extract it
     if (hasSiteContact) {
       return extracted.length === 1 ? [...extracted, siteLead] : [siteLead];
     }
 
-    if (staticLinks.length >= 1) {
+    const staticLinks = extractStaticExternalLinks();
+    if (staticLinks.length >= 3) {
       return staticLinks;
     }
 
-    return extracted;
+    // Even if contact details are sparse on the landing page, still capture the open website
+    if (siteLead.name && /^https?:\/\//i.test(siteLead.sourceLink)) {
+      return extracted.length === 1 ? [...extracted, siteLead] : [siteLead];
+    }
+
+    return staticLinks.length > 0 ? staticLinks : extracted;
   }
 
   function scrollResultsContainer() {
@@ -814,7 +1032,7 @@
       url.includes("google.com/sorry") ||
       bodyText.includes("our systems have detected unusual traffic") ||
       bodyText.includes("unusual traffic from your computer network") ||
-      bodyText.includes("about this page") && bodyText.includes("unusual traffic") ||
+      (bodyText.includes("about this page") && bodyText.includes("unusual traffic")) ||
       bodyText.includes("verify you are human") ||
       bodyText.includes("complete the security check")
     ) {
@@ -844,7 +1062,6 @@
   function dismissPagePopups() {
     let dismissed = 0;
 
-    // Never touch page DOM if a CAPTCHA challenge is active
     if (detectVerificationChallenge().blocked) {
       return { dismissed: 0 };
     }
@@ -862,10 +1079,9 @@
       );
     };
 
-    // 1. Google "Before you continue" / Consent dialogs
     const consentSelectors = [
-      'button#L2AGLb',
-      'button#W0wltc',
+      "button#L2AGLb",
+      "button#W0wltc",
       'form[action*="consent.google"] button',
       '[aria-modal="true"] button',
       '[role="dialog"] button',
@@ -885,7 +1101,6 @@
       const buttons = Array.from(document.querySelectorAll(sel));
       for (const btn of buttons) {
         if (!isVisibleEl(btn)) continue;
-        // Skip search controls, pagination, or our own HUD
         if (btn.closest("#__outflow_floating_hud__")) continue;
         if (btn.closest("#search, [role='feed'], form[action='/search']")) continue;
 
@@ -906,7 +1121,6 @@
       }
     }
 
-    // 2. Fallback ESC on large visible modal backdrops (non-Google-Maps side panels)
     if (dismissed === 0) {
       const dialogs = Array.from(
         document.querySelectorAll('[role="dialog"][aria-modal="true"]')
@@ -931,7 +1145,7 @@
     return { dismissed };
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  const contentMessageHandler = (msg, _sender, sendResponse) => {
     if (!msg || typeof msg !== "object") return;
 
     if (msg.type === "PING_CONTENT") {
@@ -952,14 +1166,25 @@
     if (msg.type === "EXTRACT_PAGE") {
       const verification = detectVerificationChallenge();
       if (verification.blocked) {
-        sendResponse({ leads: [], url: window.location.href, blocked: true, reason: verification.reason });
+        sendResponse({
+          leads: [],
+          url: window.location.href,
+          blocked: true,
+          reason: verification.reason,
+        });
         return;
       }
       if (msg.autoDismissPopups !== false) {
         dismissPagePopups();
       }
       const leads = extractVisibleLeads();
-      sendResponse({ leads, url: window.location.href, blocked: false });
+      sendResponse({
+        leads,
+        url: window.location.href,
+        isMaps: isGoogleMapsPage(),
+        isSearch: isSearchEnginePage(),
+        blocked: false,
+      });
       return;
     }
 
@@ -1002,5 +1227,9 @@
 
       sendResponse({ action: "done" });
     }
-  });
+  };
+
+  window.__OUTFLOW_CONTENT_HANDLER__ = contentMessageHandler;
+  window.__OUTFLOW_CONTENT_LOADED__ = true;
+  chrome.runtime.onMessage.addListener(contentMessageHandler);
 })();

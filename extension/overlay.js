@@ -1,6 +1,11 @@
 (() => {
-  if (window.__OUTFLOW_OVERLAY_LOADED__) return;
-  window.__OUTFLOW_OVERLAY_LOADED__ = true;
+  if (window.__OUTFLOW_OVERLAY_HANDLER__) {
+    try {
+      chrome.runtime.onMessage.removeListener(window.__OUTFLOW_OVERLAY_HANDLER__);
+    } catch {
+      // ignore stale listener errors
+    }
+  }
 
   const HOST_ID = "__outflow_floating_hud__";
   let hostEl = null;
@@ -215,11 +220,14 @@
     });
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  const overlayHandler = (msg) => {
     if (msg?.type === "OVERLAY_STATE") {
       renderHud(msg.payload);
     }
-  });
+  };
+  window.__OUTFLOW_OVERLAY_HANDLER__ = overlayHandler;
+  window.__OUTFLOW_OVERLAY_LOADED__ = true;
+  chrome.runtime.onMessage.addListener(overlayHandler);
 
   // Sync current state on tab load/navigation
   try {
