@@ -14,6 +14,10 @@ function applyTheme(theme) {
 }
 
 chrome.storage.local.get(["sidebarTheme"], (data) => {
+  if (chrome.runtime.lastError || !data) {
+    applyTheme("dark");
+    return;
+  }
   applyTheme(data.sidebarTheme || "dark");
 });
 
@@ -21,7 +25,9 @@ themeToggleBtn?.addEventListener("click", () => {
   const isLight = document.body.classList.contains("light");
   const nextTheme = isLight ? "dark" : "light";
   applyTheme(nextTheme);
-  chrome.storage.local.set({ sidebarTheme: nextTheme });
+  chrome.storage.local.set({ sidebarTheme: nextTheme }, () => {
+    void chrome.runtime.lastError;
+  });
 });
 
 // --- Collapsible Settings Drawer ---
@@ -237,6 +243,10 @@ const defaultCountryCodeInput = document.getElementById("default-country-code");
 const skipAlreadyContactedCheckbox = document.getElementById("skip-already-contacted");
 const dailySentBadge = document.getElementById("daily-sent-badge");
 const clearSentHistoryBtn = document.getElementById("clear-sent-history-btn");
+const multiPageToggle = document.getElementById("multi-page-toggle");
+const multiPageLimitWrap = document.getElementById("multi-page-limit-wrap");
+const scrapeMaxPagesInline = document.getElementById("scrape-max-pages-inline");
+const singlePageHint = document.getElementById("single-page-hint");
 
 let currentSettings = {
   scrapeOrder: "round-robin",
@@ -246,6 +256,7 @@ let currentSettings = {
   cooldownEveryPages: 8,
   cooldownDurationSec: 12,
   maxPagesPerQuery: 3,
+  multiPage: true,
   autoDismissPopups: true,
   outreachDelayMinSec: 5,
   outreachDelayMaxSec: 10,
@@ -287,10 +298,22 @@ function applySettingsToUi(settings) {
   syncInput(cooldownEveryInput, currentSettings.cooldownEveryPages);
   syncInput(cooldownDurationInput, currentSettings.cooldownDurationSec);
   syncInput(maxPagesQueryInput, currentSettings.maxPagesPerQuery);
+  syncInput(scrapeMaxPagesInline, Math.max(2, Number(currentSettings.maxPagesPerQuery) || 3));
   syncInput(outreachDelayMinInput, currentSettings.outreachDelayMinSec);
   syncInput(outreachDelayMaxInput, currentSettings.outreachDelayMaxSec);
   syncInput(outreachDailyCapInput, currentSettings.outreachDailyCap);
   syncInput(defaultCountryCodeInput, currentSettings.defaultCountryCode);
+
+  const isMulti = currentSettings.multiPage !== false;
+  if (multiPageToggle) {
+    multiPageToggle.checked = isMulti;
+  }
+  if (multiPageLimitWrap) {
+    multiPageLimitWrap.hidden = !isMulti;
+  }
+  if (singlePageHint) {
+    singlePageHint.hidden = isMulti;
+  }
 
   if (autoDismissPopupsCheckbox) {
     autoDismissPopupsCheckbox.checked = Boolean(currentSettings.autoDismissPopups);
@@ -335,8 +358,37 @@ queryDeepBtn?.addEventListener("click", () => {
   el?.addEventListener("change", () => {
     const parsed = Math.max(minVal, Number(el.value) || minVal);
     el.value = String(parsed);
-    sendSettingsPatch({ [key]: parsed });
+    const patch = { [key]: parsed };
+    if (key === "maxPagesPerQuery") {
+      patch.multiPage = parsed > 1;
+      if (parsed > 1 && scrapeMaxPagesInline) {
+        scrapeMaxPagesInline.value = String(Math.min(50, parsed));
+      }
+    }
+    sendSettingsPatch(patch);
+    applySettingsToUi(currentSettings);
   });
+});
+
+multiPageToggle?.addEventListener("change", () => {
+  const checked = Boolean(multiPageToggle.checked);
+  const inlinePages = Math.min(
+    50,
+    Math.max(2, Number(scrapeMaxPagesInline?.value) || Number(currentSettings.maxPagesPerQuery) || 3)
+  );
+  const patch = {
+    multiPage: checked,
+    maxPagesPerQuery: checked ? inlinePages : currentSettings.maxPagesPerQuery,
+  };
+  sendSettingsPatch(patch);
+  applySettingsToUi(currentSettings);
+});
+
+scrapeMaxPagesInline?.addEventListener("change", () => {
+  const parsed = Math.min(50, Math.max(2, Number(scrapeMaxPagesInline.value) || 2));
+  scrapeMaxPagesInline.value = String(parsed);
+  sendSettingsPatch({ multiPage: true, maxPagesPerQuery: parsed });
+  applySettingsToUi(currentSettings);
 });
 
 defaultCountryCodeInput?.addEventListener("change", () => {
@@ -1377,6 +1429,14 @@ finderScrapeBatchBtn?.addEventListener("click", async () => {
     {
       type: "BATCH_SEARCH_AND_SCRAPE",
       windowId,
+      multiPage: Boolean(multiPageToggle ? multiPageToggle.checked : currentSettings.multiPage),
+      maxPagesPerQuery: Math.min(
+        50,
+        Math.max(
+          1,
+          Number(scrapeMaxPagesInline?.value) || Number(currentSettings.maxPagesPerQuery) || 3
+        )
+      ),
       jobs: selected.map((j) => ({
         url: j.url,
         tabName: j.tabName,
@@ -1433,7 +1493,19 @@ startBtn?.addEventListener("click", async () => {
   } catch {
     // fallback in background
   }
-  chrome.runtime.sendMessage({ type: "START_SCRAPE", tabId, windowId });
+  chrome.runtime.sendMessage({
+    type: "START_SCRAPE",
+    tabId,
+    windowId,
+    multiPage: Boolean(multiPageToggle ? multiPageToggle.checked : currentSettings.multiPage),
+    maxPagesPerQuery: Math.min(
+      50,
+      Math.max(
+        1,
+        Number(scrapeMaxPagesInline?.value) || Number(currentSettings.maxPagesPerQuery) || 3
+      )
+    ),
+  });
 });
 
 pauseScrapeBtn?.addEventListener("click", () => {

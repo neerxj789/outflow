@@ -606,6 +606,15 @@
       }
     }
 
+    if (blocks.length === 0) {
+      document.querySelectorAll("div.VkpGBb").forEach((card) => {
+        if (!seenBlocks.has(card)) {
+          seenBlocks.add(card);
+          blocks.push(card);
+        }
+      });
+    }
+
     return blocks;
   }
 
@@ -955,72 +964,394 @@
     return staticLinks.length > 0 ? staticLinks : extracted;
   }
 
+  function findMapsFeedContainer() {
+    const selectors = [
+      '[role="feed"]',
+      'div[role="main"] div.m6QErb.DxyBCb.kA9KIf',
+      'div[role="main"] div.m6QErb[aria-label]',
+      "div.m6QErb.DxyBCb.kA9KIf",
+      "div.m6QErb.DxyBCb",
+    ];
+    for (const sel of selectors) {
+      const candidates = Array.from(document.querySelectorAll(sel));
+      for (const el of candidates) {
+        if (el.scrollHeight > el.clientHeight + 20) {
+          return el;
+        }
+      }
+    }
+    const rawFeed = document.querySelector('[role="feed"]');
+    if (rawFeed) {
+      let cur = rawFeed;
+      for (let i = 0; i < 5 && cur; i++) {
+        if (cur.scrollHeight > cur.clientHeight + 20) return cur;
+        cur = cur.parentElement;
+      }
+      return rawFeed;
+    }
+    return null;
+  }
+
+  function hasMapsReachedEnd(feed) {
+    const scopeText = ((feed || document.body)?.innerText || "").toLowerCase();
+    return (
+      scopeText.includes("you've reached the end of the list") ||
+      (scopeText.includes("end of the list") &&
+        Boolean(document.querySelector(".HlvSq")))
+    );
+  }
+
+  async function scrollMapsFeedAndWait(feed) {
+    if (!feed) return { moved: false, grew: false, reachedEnd: true };
+    const prevTop = feed.scrollTop;
+    const prevHeight = feed.scrollHeight;
+    const prevCardCount = findGoogleMapsContainers().length;
+
+    const atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 25;
+    if (atBottom && hasMapsReachedEnd(feed)) {
+      return { moved: false, grew: false, reachedEnd: true };
+    }
+
+    // If already near bottom, nudge up briefly then scroll down to re-trigger Maps lazy loader
+    if (atBottom) {
+      feed.scrollTop = Math.max(0, feed.scrollTop - 180);
+      feed.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    }
+
+    const targetTop = Math.min(
+      feed.scrollTop + Math.max(feed.clientHeight * 1.4, 720),
+      feed.scrollHeight
+    );
+    feed.scrollTop = targetTop;
+    feed.dispatchEvent(new Event("scroll", { bubbles: true }));
+    feed.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaY: 650,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+
+    // Poll up to 2.6s for Google Maps to fetch and mount new listing cards
+    const deadline = Date.now() + 2600;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 320));
+      const curCards = findGoogleMapsContainers().length;
+      if (hasMapsReachedEnd(feed)) {
+        return {
+          moved: feed.scrollTop > prevTop + 5,
+          grew: feed.scrollHeight > prevHeight + 30 || curCards > prevCardCount,
+          reachedEnd: true,
+        };
+      }
+      if (feed.scrollHeight > prevHeight + 30 || curCards > prevCardCount) {
+        return { moved: true, grew: true, reachedEnd: false };
+      }
+      if (feed.scrollTop < feed.scrollHeight - feed.clientHeight - 10) {
+        feed.scrollTop = feed.scrollHeight;
+        feed.dispatchEvent(new Event("scroll", { bubbles: true }));
+      }
+    }
+
+    return {
+      moved: feed.scrollTop > prevTop + 5,
+      grew:
+        feed.scrollHeight > prevHeight + 30 ||
+        findGoogleMapsContainers().length > prevCardCount,
+      reachedEnd: hasMapsReachedEnd(feed),
+    };
+  }
+
+  function canScrollFurther() {
+    const feed = findMapsFeedContainer();
+    if (feed && feed.scrollHeight > feed.clientHeight + 20) {
+      return feed.scrollTop + feed.clientHeight < feed.scrollHeight - 18;
+    }
+    const scroller =
+      document.scrollingElement || document.documentElement || document.body;
+    const curTop = scroller ? scroller.scrollTop : window.scrollY;
+    const totalH = scroller
+      ? scroller.scrollHeight
+      : document.documentElement.scrollHeight;
+    return curTop + window.innerHeight < totalH - 24;
+  }
+
   function scrollResultsContainer() {
-    const feed = document.querySelector('[role="feed"]');
+    const feed = findMapsFeedContainer();
     if (feed && feed.scrollHeight > feed.clientHeight + 20) {
       const prevTop = feed.scrollTop;
       feed.scrollTop = Math.min(
         feed.scrollTop + feed.clientHeight * 1.4,
         feed.scrollHeight
       );
+      feed.dispatchEvent(new Event("scroll", { bubbles: true }));
       return feed.scrollTop > prevTop + 5;
     }
 
-    const prevY = window.scrollY;
-    const docHeight = document.documentElement.scrollHeight;
-    if (prevY + window.innerHeight < docHeight - 20) {
+    const scroller =
+      document.scrollingElement || document.documentElement || document.body;
+    const prevY = scroller ? scroller.scrollTop : window.scrollY;
+    const docHeight = scroller
+      ? scroller.scrollHeight
+      : document.documentElement.scrollHeight;
+    if (prevY + window.innerHeight < docHeight - 24) {
+      const jump = isSearchEnginePage()
+        ? docHeight
+        : Math.max(window.innerHeight * 1.6, 900);
+      const targetTop = Math.min(prevY + jump, docHeight);
       window.scrollTo({
-        top: Math.min(prevY + window.innerHeight * 0.9, docHeight),
-        behavior: "smooth",
+        top: targetTop,
+        behavior: "auto",
       });
+      if (scroller && scroller.scrollTop === prevY) {
+        scroller.scrollTop = targetTop;
+      }
+      const afterY = scroller ? scroller.scrollTop : window.scrollY;
+      return afterY > prevY + 5;
+    }
+    return false;
+  }
+
+  function isElementVisibleForNav(el) {
+    if (!el) return false;
+    if (el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true") {
+      return false;
+    }
+    if (el.closest("#__outflow_floating_hud__")) return false;
+    const style = window.getComputedStyle(el);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.opacity === "0"
+    ) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 1 && rect.height > 1) return true;
+    if (el.getClientRects().length > 0) return true;
+    if (style.display === "contents" && el.firstElementChild) {
+      const childRect = el.firstElementChild.getBoundingClientRect();
+      return childRect.width > 1 && childRect.height > 1;
+    }
+    return false;
+  }
+
+  function isPrevOrNoiseControl(el) {
+    const id = (el.id || "").toLowerCase();
+    const cls = (el.className || "").toString().toLowerCase();
+    const rel = (el.getAttribute("rel") || "").toLowerCase();
+    const aria = (el.getAttribute("aria-label") || "").toLowerCase();
+    const txt = cleanText(el.innerText || el.textContent || "").toLowerCase();
+    if (
+      id === "pnprev" ||
+      cls.includes("sb_pagp") ||
+      rel === "prev" ||
+      aria.includes("previous") ||
+      txt === "prev" ||
+      txt === "previous" ||
+      (txt === "‹" && el.closest("#pnprev, .sb_pagP"))
+    ) {
+      return true;
+    }
+    if (
+      el.closest(
+        '.yuRUbf, li.b_algo h2, g-scrolling-carousel, [aria-roledescription="carousel"], [data-attrid*="carousel"], [class*="carousel" i], [class*="swiper" i], [class*="slider" i]'
+      )
+    ) {
       return true;
     }
     return false;
   }
 
   function findNextPageButton() {
-    const selectors = [
+    // 1. High-confidence search & pagination selectors (never carousels)
+    const primarySelectors = [
       "a#pnnext",
+      "a.sb_pagN",
       'a[rel="next"]',
-      'a[aria-label*="Next" i]',
-      'button[aria-label*="Next" i]',
-      '[data-testid*="next" i]',
+      'a[aria-label*="More results" i]',
+      'button[aria-label*="More results" i]',
+      '[role="button"][aria-label*="More results" i]',
+      "a.T7sFge",
+      "button#more-results",
+      ".result--more__btn",
+      'nav a[aria-label*="Next" i]',
+      '[role="navigation"] a[aria-label*="Next" i]',
+      '#botstuff a[aria-label*="Next" i]',
+      '.pagination a[aria-label*="Next" i]',
+      "li.next > a",
+      ".pagination a.next",
+      "a.next",
+      "button.next",
     ];
 
-    for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (
-        el &&
-        el.offsetParent !== null &&
-        !el.hasAttribute("disabled") &&
-        el.getAttribute("aria-disabled") !== "true"
-      ) {
+    for (const sel of primarySelectors) {
+      const candidates = Array.from(document.querySelectorAll(sel));
+      for (const el of candidates) {
+        if (!isElementVisibleForNav(el) || isPrevOrNoiseControl(el)) continue;
         return el;
       }
     }
 
-    const clickables = Array.from(document.querySelectorAll("a, button"));
-    for (const el of clickables) {
-      if (
-        el.offsetParent === null ||
-        el.hasAttribute("disabled") ||
-        el.getAttribute("aria-disabled") === "true"
-      ) {
-        continue;
+    // 2. Google "More results" text spans inside custom clickable wrappers
+    for (const span of Array.from(
+      document.querySelectorAll("span.RVQdVd, #botstuff span, #botstuff div[role='button']")
+    )) {
+      const txt = cleanText(span.innerText || span.textContent || "").toLowerCase();
+      if (txt === "more results" || txt === "see more results" || txt === "next") {
+        const clickable =
+          span.closest('a, button, [role="button"], [tabindex="0"]') || span;
+        if (isElementVisibleForNav(clickable) && !isPrevOrNoiseControl(clickable)) {
+          return clickable;
+        }
       }
-      const text = cleanText(el.innerText).toLowerCase();
+    }
+
+    // 3. Search engine URL query-param pagination fallback (handles Page 2 / localized Google & Bing SERPs)
+    const host = (window.location.hostname || "").toLowerCase();
+    if (host.includes("google.") && window.location.pathname.includes("/search")) {
+      const curParams = new URLSearchParams(window.location.search);
+      const curStart = Math.max(0, parseInt(curParams.get("start") || "0", 10) || 0);
+      let bestAnchor = null;
+      let bestStart = Infinity;
+      for (const a of Array.from(document.querySelectorAll('a[href*="/search"]'))) {
+        if (!isElementVisibleForNav(a) || isPrevOrNoiseControl(a)) continue;
+        try {
+          const u = new URL(a.href, window.location.href);
+          if (!u.pathname.includes("/search")) continue;
+          const sVal = parseInt(u.searchParams.get("start") || "", 10);
+          if (Number.isFinite(sVal) && sVal > curStart && sVal < bestStart) {
+            bestStart = sVal;
+            bestAnchor = a;
+          }
+        } catch {
+          // ignore malformed href
+        }
+      }
+      if (bestAnchor) return bestAnchor;
+    }
+
+    if (host.includes("bing.com") && window.location.pathname.includes("/search")) {
+      const curParams = new URLSearchParams(window.location.search);
+      const curFirst = Math.max(1, parseInt(curParams.get("first") || "1", 10) || 1);
+      let bestAnchor = null;
+      let bestFirst = Infinity;
+      for (const a of Array.from(document.querySelectorAll('a[href*="/search"]'))) {
+        if (!isElementVisibleForNav(a) || isPrevOrNoiseControl(a)) continue;
+        try {
+          const u = new URL(a.href, window.location.href);
+          const fVal = parseInt(u.searchParams.get("first") || "", 10);
+          if (Number.isFinite(fVal) && fVal > curFirst && fVal < bestFirst) {
+            bestFirst = fVal;
+            bestAnchor = a;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (bestAnchor) return bestAnchor;
+    }
+
+    // 4. Generic pagination buttons (for directories & other sites, excluding carousels)
+    const secondarySelectors = [
+      'a[aria-label*="Next page" i]',
+      'button[aria-label*="Next page" i]',
+      'a[title*="Next page" i]',
+      'a[aria-label*="Next" i]',
+      'button[aria-label*="Next" i]',
+      '[data-testid*="next" i]',
+    ];
+    for (const sel of secondarySelectors) {
+      for (const el of Array.from(document.querySelectorAll(sel))) {
+        if (!isElementVisibleForNav(el) || isPrevOrNoiseControl(el)) continue;
+        if (isSearchEnginePage() && el.closest("#rso, #search .MjjYud")) continue;
+        return el;
+      }
+    }
+
+    const clickables = Array.from(
+      document.querySelectorAll('a, button, [role="button"]')
+    );
+    for (const el of clickables) {
+      if (!isElementVisibleForNav(el) || isPrevOrNoiseControl(el)) continue;
+      if (isSearchEnginePage() && el.closest("#rso, #search .MjjYud")) continue;
+      const text = cleanText(el.innerText || el.textContent || "").toLowerCase();
+      const aria = cleanText(el.getAttribute("aria-label") || "").toLowerCase();
       if (
         text === "next" ||
         text === "next page" ||
         text === "next ›" ||
+        text === "next »" ||
+        text === "next >" ||
         text === "›" ||
-        text === "»"
+        text === "»" ||
+        text === "more results" ||
+        text === "see more results" ||
+        text === "load more" ||
+        text === "show more" ||
+        text === "next results" ||
+        aria === "next" ||
+        aria === "next page" ||
+        aria === "more results"
       ) {
         return el;
       }
     }
 
     return null;
+  }
+
+  function classifyNextButton(btn) {
+    const rawHref =
+      btn.tagName === "A" ? (btn.getAttribute("href") || "").trim() : "";
+    const text = cleanText(btn.innerText || btn.textContent || "").toLowerCase();
+    const aria = cleanText(btn.getAttribute("aria-label") || "").toLowerCase();
+    const isLoadMoreText =
+      /more results|load more|show more|see more/i.test(text) ||
+      /more results|load more|show more|see more/i.test(aria);
+
+    let absHref = "";
+    if (
+      rawHref &&
+      !rawHref.startsWith("#") &&
+      !rawHref.toLowerCase().startsWith("javascript:")
+    ) {
+      try {
+        absHref = new URL(rawHref, window.location.href).toString();
+      } catch {
+        absHref = "";
+      }
+    }
+
+    const isExplicitNavLink =
+      Boolean(absHref) &&
+      !isLoadMoreText &&
+      btn.getAttribute("role") !== "button";
+
+    return {
+      absHref,
+      isLoadMore: isLoadMoreText || !absHref,
+      isExplicitNavLink,
+    };
+  }
+
+  function dispatchNextButtonClick(nextBtn, prevUrl, sendResponse) {
+    const info = classifyNextButton(nextBtn);
+    nextBtn.scrollIntoView({ block: "center" });
+    sendResponse({
+      action: info.isExplicitNavLink ? "navigating" : "clicked_next",
+      nextHref: info.absHref,
+      prevUrl,
+      isLoadMore: info.isLoadMore,
+    });
+    setTimeout(() => {
+      try {
+        nextBtn.click();
+      } catch {
+        // background.js also handles nextHref navigation fallback
+      }
+    }, 35);
   }
 
   function detectVerificationChallenge() {
@@ -1199,6 +1530,51 @@
         dismissPagePopups();
       }
 
+      const prevUrl = window.location.href;
+      const mapsFeed = isGoogleMapsPage() ? findMapsFeedContainer() : document.querySelector('[role="feed"]');
+
+      if (mapsFeed) {
+        scrollMapsFeedAndWait(mapsFeed)
+          .then((res) => {
+            const checkAfter = detectVerificationChallenge();
+            if (checkAfter.blocked) {
+              sendResponse({ action: "blocked", reason: checkAfter.reason });
+              return;
+            }
+            const leads = extractVisibleLeads();
+            if (res.reachedEnd && !res.grew) {
+              sendResponse({
+                action: "done",
+                leads,
+                isFeed: true,
+                reachedEnd: true,
+              });
+              return;
+            }
+            sendResponse({
+              action: "scrolled",
+              leads,
+              isFeed: true,
+              grew: res.grew,
+              reachedEnd: res.reachedEnd,
+              canScrollMore: !res.reachedEnd,
+            });
+          })
+          .catch(() => {
+            sendResponse({ action: "done", isFeed: true });
+          });
+        return true;
+      }
+
+      // Check immediately if a Next Page / More Results control is already in the DOM
+      const immediateNext = findNextPageButton();
+      if (immediateNext) {
+        dispatchNextButtonClick(immediateNext, prevUrl, sendResponse);
+        return;
+      }
+
+      // Otherwise scroll down to reveal lazy-loaded pagination or infinite-scroll items
+      const beforeCount = extractVisibleLeads().length;
       const didScroll = scrollResultsContainer();
       if (didScroll) {
         setTimeout(() => {
@@ -1207,25 +1583,74 @@
             sendResponse({ action: "blocked", reason: checkAfter.reason });
             return;
           }
+          const revealedNext = findNextPageButton();
+          if (revealedNext) {
+            dispatchNextButtonClick(revealedNext, prevUrl, sendResponse);
+            return;
+          }
           const leads = extractVisibleLeads();
-          sendResponse({ action: "scrolled", leads });
-        }, 900);
+          const moreScroll = canScrollFurther();
+          if (
+            !moreScroll &&
+            leads.length <= beforeCount &&
+            beforeCount >= 5 &&
+            window.location.hostname.toLowerCase().includes("google.") &&
+            window.location.pathname.includes("/search")
+          ) {
+            try {
+              const nextUrl = new URL(window.location.href);
+              const curStart = Math.max(
+                0,
+                parseInt(nextUrl.searchParams.get("start") || "0", 10) || 0
+              );
+              nextUrl.searchParams.set("start", String(curStart + 10));
+              sendResponse({
+                action: "navigating",
+                nextHref: nextUrl.toString(),
+                prevUrl,
+                isLoadMore: false,
+              });
+              return;
+            } catch {
+              // fall through to scrolled
+            }
+          }
+          sendResponse({
+            action: "scrolled",
+            leads,
+            isFeed: false,
+            canScrollMore: moreScroll,
+            addedInline: leads.length > beforeCount,
+          });
+        }, 1100);
         return true;
       }
 
-      const nextBtn = findNextPageButton();
-      if (nextBtn) {
-        const href =
-          nextBtn.tagName === "A" ? nextBtn.getAttribute("href") : null;
-        nextBtn.scrollIntoView({ block: "center" });
-        nextBtn.click();
-        sendResponse({
-          action: href && !href.startsWith("#") ? "navigating" : "clicked_next",
-        });
-        return;
+      if (
+        beforeCount >= 5 &&
+        window.location.hostname.toLowerCase().includes("google.") &&
+        window.location.pathname.includes("/search")
+      ) {
+        try {
+          const nextUrl = new URL(window.location.href);
+          const curStart = Math.max(
+            0,
+            parseInt(nextUrl.searchParams.get("start") || "0", 10) || 0
+          );
+          nextUrl.searchParams.set("start", String(curStart + 10));
+          sendResponse({
+            action: "navigating",
+            nextHref: nextUrl.toString(),
+            prevUrl,
+            isLoadMore: false,
+          });
+          return;
+        } catch {
+          // fall through
+        }
       }
 
-      sendResponse({ action: "done" });
+      sendResponse({ action: "done", isFeed: false });
     }
   };
 

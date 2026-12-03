@@ -155,7 +155,7 @@
 
             <div class="field-group">
               <label class="field-label no-mb" for="max-pages-query">Max Pages per Query</label>
-              <input id="max-pages-query" type="number" min="1" max="15" value="3" class="input input-sm" />
+              <input id="max-pages-query" type="number" min="1" max="50" value="3" class="input input-sm" />
             </div>
 
             <label class="switch-row" for="auto-dismiss-popups">
@@ -274,6 +274,26 @@
                 <path d="M14 11v6" />
               </svg>
             </button>
+          </div>
+
+          <div class="scrape-mode-row">
+            <label class="scrape-tick-label" for="multi-page-toggle">
+              <input id="multi-page-toggle" type="checkbox" class="custom-checkbox" checked />
+              <span>Multi-page scrape</span>
+            </label>
+            <div id="multi-page-limit-wrap" class="scrape-pages-inline">
+              <span class="scrape-pages-hint">Max pages</span>
+              <input
+                id="scrape-max-pages-inline"
+                type="number"
+                min="2"
+                max="50"
+                value="3"
+                class="input input-xs"
+                aria-label="Max pages to scrape"
+              />
+            </div>
+            <span id="single-page-hint" class="scrape-pages-hint" hidden>1 page only</span>
           </div>
 
           <!-- Progressive Disclosure: Multi-Keyword Batch Lead Finder -->

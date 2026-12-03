@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   cooldownEveryPages: 8,
   cooldownDurationSec: 12,
   maxPagesPerQuery: 3,
+  multiPage: true,
   autoDismissPopups: true,
   outreachDelayMinSec: 5,
   outreachDelayMaxSec: 10,
@@ -28,6 +29,7 @@ const state = {
   pinnedWindowId: null,
   tabId: null,
   pageCount: 1,
+  scrapeRunToken: 0,
   scrapeTabs: [{ id: "tab-1", name: "Tab 1", leads: [] }],
   activeScrapeTabId: "tab-1", // "all" | tab.id
   customLists: [], // { id, name, contacts: [] }
@@ -230,94 +232,125 @@ let storageLoadedPromise = null;
 function ensureStorageLoaded() {
   if (storageLoadedPromise) return storageLoadedPromise;
   storageLoadedPromise = new Promise((resolve) => {
-    chrome.storage.local.get(
-      [
-        "outflowUrl",
-        "scanLinkedPages",
-        "outflowSettings",
-        "scrapeTabs",
-        "activeScrapeTabId",
-        "customLists",
-        "appSyncedTabs",
-        "selectedListId",
-        "outreachLogs",
-        "outreachPlatform",
-        "outreachSubject",
-        "outreachMessage",
-        "outreachSentHistory",
-        "outreachDailySentDate",
-        "outreachDailySentCount",
-      ],
-      (data) => {
-        if (data.outflowUrl) state.outflowUrl = data.outflowUrl;
-        if (typeof data.scanLinkedPages === "boolean") {
-          state.scanLinkedPages = data.scanLinkedPages;
+    try {
+      chrome.storage.local.get(
+        [
+          "outflowUrl",
+          "scanLinkedPages",
+          "outflowSettings",
+          "scrapeTabs",
+          "activeScrapeTabId",
+          "customLists",
+          "appSyncedTabs",
+          "selectedListId",
+          "outreachLogs",
+          "outreachPlatform",
+          "outreachSubject",
+          "outreachMessage",
+          "outreachSentHistory",
+          "outreachDailySentDate",
+          "outreachDailySentCount",
+        ],
+        (raw) => {
+          try {
+            if (chrome.runtime.lastError || !raw || typeof raw !== "object") {
+              storageLoadedPromise = null;
+              return;
+            }
+            const data = raw;
+            if (data.outflowUrl) state.outflowUrl = data.outflowUrl;
+            if (typeof data.scanLinkedPages === "boolean") {
+              state.scanLinkedPages = data.scanLinkedPages;
+            }
+            if (data.outflowSettings && typeof data.outflowSettings === "object") {
+              state.settings = { ...DEFAULT_SETTINGS, ...data.outflowSettings };
+            }
+            if (Array.isArray(data.scrapeTabs)) {
+              state.scrapeTabs = data.scrapeTabs;
+            }
+            if (data.activeScrapeTabId) {
+              state.activeScrapeTabId = data.activeScrapeTabId;
+            }
+            if (state.scrapeTabs.length === 0) {
+              state.activeScrapeTabId = "all";
+            }
+            if (Array.isArray(data.customLists)) {
+              state.customLists = data.customLists;
+            }
+            if (Array.isArray(data.appSyncedTabs)) {
+              state.appSyncedTabs = data.appSyncedTabs;
+            }
+            if (data.selectedListId) {
+              outreach.selectedListId = data.selectedListId;
+            }
+            if (Array.isArray(data.outreachLogs)) outreach.logs = data.outreachLogs;
+            if (data.outreachPlatform) outreach.platform = data.outreachPlatform;
+            if (typeof data.outreachSubject === "string") outreach.subject = data.outreachSubject;
+            if (typeof data.outreachMessage === "string") outreach.message = data.outreachMessage;
+            if (Array.isArray(data.outreachSentHistory)) {
+              outreach.sentHistory = data.outreachSentHistory.slice(-3000);
+            }
+            const today = getTodayStr();
+            if (data.outreachDailySentDate === today) {
+              outreach.dailySentDate = today;
+              outreach.dailySentCount = Number(data.outreachDailySentCount) || 0;
+            } else {
+              outreach.dailySentDate = today;
+              outreach.dailySentCount = 0;
+            }
+          } finally {
+            resolve();
+          }
         }
-        if (data.outflowSettings && typeof data.outflowSettings === "object") {
-          state.settings = { ...DEFAULT_SETTINGS, ...data.outflowSettings };
-        }
-        if (Array.isArray(data.scrapeTabs)) {
-          state.scrapeTabs = data.scrapeTabs;
-        }
-        if (data.activeScrapeTabId) {
-          state.activeScrapeTabId = data.activeScrapeTabId;
-        }
-        if (state.scrapeTabs.length === 0) {
-          state.activeScrapeTabId = "all";
-        }
-        if (Array.isArray(data.customLists)) {
-          state.customLists = data.customLists;
-        }
-        if (Array.isArray(data.appSyncedTabs)) {
-          state.appSyncedTabs = data.appSyncedTabs;
-        }
-        if (data.selectedListId) {
-          outreach.selectedListId = data.selectedListId;
-        }
-        if (Array.isArray(data.outreachLogs)) outreach.logs = data.outreachLogs;
-        if (data.outreachPlatform) outreach.platform = data.outreachPlatform;
-        if (typeof data.outreachSubject === "string") outreach.subject = data.outreachSubject;
-        if (typeof data.outreachMessage === "string") outreach.message = data.outreachMessage;
-        if (Array.isArray(data.outreachSentHistory)) {
-          outreach.sentHistory = data.outreachSentHistory.slice(-3000);
-        }
-        const today = getTodayStr();
-        if (data.outreachDailySentDate === today) {
-          outreach.dailySentDate = today;
-          outreach.dailySentCount = Number(data.outreachDailySentCount) || 0;
-        } else {
-          outreach.dailySentDate = today;
-          outreach.dailySentCount = 0;
-        }
-        resolve();
-      }
-    );
+      );
+    } catch {
+      storageLoadedPromise = null;
+      resolve();
+    }
   });
   return storageLoadedPromise;
 }
 ensureStorageLoaded();
 
 function saveScrapeStorage() {
-  chrome.storage.local.set({
-    scrapeTabs: state.scrapeTabs,
-    activeScrapeTabId: state.activeScrapeTabId,
-    customLists: state.customLists,
-    appSyncedTabs: state.appSyncedTabs,
-    outflowSettings: state.settings,
-  });
+  try {
+    chrome.storage.local.set(
+      {
+        scrapeTabs: state.scrapeTabs,
+        activeScrapeTabId: state.activeScrapeTabId,
+        customLists: state.customLists,
+        appSyncedTabs: state.appSyncedTabs,
+        outflowSettings: state.settings,
+      },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
+  } catch {
+    // ignore storage write failures
+  }
 }
 
 function saveOutreachStorage() {
-  chrome.storage.local.set({
-    selectedListId: outreach.selectedListId,
-    outreachLogs: outreach.logs.slice(0, 120),
-    outreachPlatform: outreach.platform,
-    outreachSubject: outreach.subject,
-    outreachMessage: outreach.message,
-    outreachSentHistory: outreach.sentHistory.slice(-3000),
-    outreachDailySentDate: outreach.dailySentDate,
-    outreachDailySentCount: outreach.dailySentCount,
-  });
+  try {
+    chrome.storage.local.set(
+      {
+        selectedListId: outreach.selectedListId,
+        outreachLogs: outreach.logs.slice(0, 120),
+        outreachPlatform: outreach.platform,
+        outreachSubject: outreach.subject,
+        outreachMessage: outreach.message,
+        outreachSentHistory: outreach.sentHistory.slice(-3000),
+        outreachDailySentDate: outreach.dailySentDate,
+        outreachDailySentCount: outreach.dailySentCount,
+      },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
+  } catch {
+    // ignore storage write failures
+  }
 }
 
 if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -1008,12 +1041,132 @@ function isRestrictedTabUrl(url = "") {
   );
 }
 
-async function runScrapeStep(idleRounds = 0) {
-  if (!state.isRunning || state.shouldStop || !state.tabId) return;
+async function sendMessageWithNavRetry(tabId, message, retries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const attached = await ensureContentScript(tabId);
+    if (!attached.ok) {
+      lastErr = new Error(attached.error || "Page scraper not ready.");
+      if (attempt < retries) {
+        await sleep(650);
+        await waitForTabLoadComplete(tabId, 10000);
+        continue;
+      }
+      throw lastErr;
+    }
+    try {
+      return await chrome.tabs.sendMessage(tabId, message);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await sleep(650);
+        await waitForTabLoadComplete(tabId, 10000);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error("Page communication failed.");
+}
+
+async function waitForNextPageTransition(tabId, navRes, prevLeadCount = 0) {
+  const prevUrl = navRes?.prevUrl || "";
+  const nextHref = navRes?.nextHref || "";
+  const isLoadMore = Boolean(navRes?.isLoadMore);
+
+  await cancellableSleep(550, true, false);
+  if (state.shouldStop) return false;
+
+  const getTab = () =>
+    chrome.tabs.get(tabId).catch(() => null);
+
+  let tab = await getTab();
+  if (!tab) return false;
+
+  if (tab.status === "loading") {
+    await waitForTabLoadComplete(tabId, 16000);
+    await cancellableSleep(1000, true, false);
+    return true;
+  }
+
+  if (prevUrl && tab.url && tab.url !== prevUrl) {
+    await waitForTabLoadComplete(tabId, 12000);
+    await cancellableSleep(900, true, false);
+    return true;
+  }
+
+  // Wait briefly for SPA pushState, delayed navigation, or XHR Load More append
+  await cancellableSleep(1100, true, false);
+  if (state.shouldStop) return false;
+
+  tab = await getTab();
+  if (!tab) return false;
+
+  if (tab.status === "loading") {
+    await waitForTabLoadComplete(tabId, 16000);
+    await cancellableSleep(1000, true, false);
+    return true;
+  }
+
+  if (prevUrl && tab.url && tab.url !== prevUrl) {
+    await cancellableSleep(900, true, false);
+    return true;
+  }
+
+  // If still on same URL, check if XHR "More results" / inline pagination added new leads
+  if (isLoadMore || !nextHref) {
+    try {
+      const checkRes = await sendMessageWithNavRetry(
+        tabId,
+        {
+          type: "EXTRACT_PAGE",
+          autoDismissPopups: state.settings.autoDismissPopups,
+        },
+        1
+      );
+      if ((checkRes?.leads?.length || 0) > prevLeadCount) {
+        return true;
+      }
+    } catch {
+      // ignore and fall back below if nextHref exists
+    }
+  }
+
+  // Click was swallowed on an <a href="..."> pagination link -> navigate directly
+  if (nextHref && /^https?:\/\//i.test(nextHref) && nextHref !== prevUrl) {
+    try {
+      await chrome.tabs.update(tabId, { url: nextHref });
+      await cancellableSleep(400, true, false);
+      await waitForTabLoadComplete(tabId, 16000);
+      await cancellableSleep(1100, true, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+async function runScrapeStep(
+  idleRounds = 0,
+  runToken = state.scrapeRunToken,
+  scrollRounds = 0
+) {
+  if (
+    !state.isRunning ||
+    state.shouldStop ||
+    !state.tabId ||
+    runToken !== state.scrapeRunToken
+  ) {
+    return;
+  }
 
   const targetTab = getTargetScrapeTab();
   await waitWhilePausedOrVerifying(state.tabId, targetTab.name);
-  if (!state.isRunning || state.shouldStop) return;
+  if (!state.isRunning || state.shouldStop || runToken !== state.scrapeRunToken) {
+    return;
+  }
 
   if (targetTab.leads.length >= MAX_LEADS) {
     state.isRunning = false;
@@ -1024,20 +1177,17 @@ async function runScrapeStep(idleRounds = 0) {
   }
 
   try {
-    const attached = await ensureContentScript(state.tabId);
-    if (!attached.ok) {
-      throw new Error(attached.error);
-    }
-
-    let extractRes = await chrome.tabs.sendMessage(state.tabId, {
+    let extractRes = await sendMessageWithNavRetry(state.tabId, {
       type: "EXTRACT_PAGE",
       autoDismissPopups: state.settings.autoDismissPopups,
     });
 
+    if (runToken !== state.scrapeRunToken) return;
+
     if (extractRes?.blocked) {
       const ok = await triggerVerificationWait(state.tabId, targetTab.name);
-      if (ok && state.isRunning && !state.shouldStop) {
-        setTimeout(() => runScrapeStep(idleRounds), 400);
+      if (ok && state.isRunning && !state.shouldStop && runToken === state.scrapeRunToken) {
+        setTimeout(() => runScrapeStep(idleRounds, runToken, scrollRounds), 400);
       }
       return;
     }
@@ -1050,8 +1200,10 @@ async function runScrapeStep(idleRounds = 0) {
     ) {
       for (let retry = 0; retry < 3; retry++) {
         await cancellableSleep(1200, true, false);
-        if (!state.isRunning || state.shouldStop) return;
-        extractRes = await chrome.tabs.sendMessage(state.tabId, {
+        if (!state.isRunning || state.shouldStop || runToken !== state.scrapeRunToken) {
+          return;
+        }
+        extractRes = await sendMessageWithNavRetry(state.tabId, {
           type: "EXTRACT_PAGE",
           autoDismissPopups: state.settings.autoDismissPopups,
         });
@@ -1061,13 +1213,14 @@ async function runScrapeStep(idleRounds = 0) {
       }
       if (extractRes?.blocked) {
         const ok = await triggerVerificationWait(state.tabId, targetTab.name);
-        if (ok && state.isRunning && !state.shouldStop) {
-          setTimeout(() => runScrapeStep(idleRounds), 400);
+        if (ok && state.isRunning && !state.shouldStop && runToken === state.scrapeRunToken) {
+          setTimeout(() => runScrapeStep(idleRounds, runToken, scrollRounds), 400);
         }
         return;
       }
     }
 
+    const beforePageLeadCount = extractRes?.leads?.length || 0;
     const added = mergeLeadsIntoTab(extractRes?.leads || [], targetTab);
     if (added > 0) {
       state.statusText = `Collected ${targetTab.leads.length} / ${MAX_LEADS} leads in ${targetTab.name} (Page ${state.pageCount}).`;
@@ -1075,43 +1228,114 @@ async function runScrapeStep(idleRounds = 0) {
       enrichLinkedPages(targetTab);
     }
 
-    if (targetTab.leads.length >= MAX_LEADS || !state.isRunning || state.shouldStop) {
+    if (
+      targetTab.leads.length >= MAX_LEADS ||
+      !state.isRunning ||
+      state.shouldStop ||
+      runToken !== state.scrapeRunToken
+    ) {
       state.isRunning = false;
       state.statusText = `Stopped at ${targetTab.leads.length} leads in ${targetTab.name}.`;
       broadcastState();
       return;
     }
 
-    const navRes = await chrome.tabs.sendMessage(state.tabId, {
+    // Single-page mode: stop right after extracting Page 1
+    if (state.settings.multiPage === false) {
+      state.isRunning = false;
+      state.statusText = state.isEnriching
+        ? `Scanning linked sites for contacts (${targetTab.leads.length} leads, 1 page)...`
+        : `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} (1 page).`;
+      broadcastState();
+      enrichLinkedPages(targetTab);
+      return;
+    }
+
+    if (state.pageCount > 1 && beforePageLeadCount === 0 && !extractRes?.isMaps) {
+      state.isRunning = false;
+      state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${Math.max(1, state.pageCount - 1)} page(s).`;
+      broadcastState();
+      enrichLinkedPages(targetTab);
+      return;
+    }
+
+    const maxPages = Math.max(2, Number(state.settings.maxPagesPerQuery) || 3);
+    if (!extractRes?.isMaps && state.pageCount >= maxPages) {
+      state.isRunning = false;
+      state.statusText = state.isEnriching
+        ? `Scanning linked sites for contacts (${targetTab.leads.length} leads)...`
+        : `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
+      broadcastState();
+      enrichLinkedPages(targetTab);
+      return;
+    }
+    if (extractRes?.isMaps && scrollRounds >= maxPages * 5) {
+      state.isRunning = false;
+      state.statusText = state.isEnriching
+        ? `Scanning linked sites for contacts (${targetTab.leads.length} leads)...`
+        : `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name}.`;
+      broadcastState();
+      enrichLinkedPages(targetTab);
+      return;
+    }
+
+    const navRes = await sendMessageWithNavRetry(state.tabId, {
       type: "SCROLL_OR_NEXT",
       autoDismissPopups: state.settings.autoDismissPopups,
     });
 
-    if (!state.isRunning || state.shouldStop) return;
+    if (!state.isRunning || state.shouldStop || runToken !== state.scrapeRunToken) {
+      return;
+    }
 
     if (navRes?.action === "blocked") {
       const ok = await triggerVerificationWait(state.tabId, targetTab.name);
-      if (ok && state.isRunning && !state.shouldStop) {
-        setTimeout(() => runScrapeStep(idleRounds), 400);
+      if (ok && state.isRunning && !state.shouldStop && runToken === state.scrapeRunToken) {
+        setTimeout(() => runScrapeStep(idleRounds, runToken, scrollRounds), 400);
       }
       return;
     }
 
     if (navRes?.action === "scrolled") {
       const extraAdded = mergeLeadsIntoTab(navRes.leads || [], targetTab);
+      if (navRes.isFeed && extraAdded > 0) {
+        state.pageCount += 1;
+      }
       if (extraAdded > 0) {
         state.statusText = `Collected ${targetTab.leads.length} / ${MAX_LEADS} leads in ${targetTab.name} (Page ${state.pageCount}).`;
         broadcastState();
         enrichLinkedPages(targetTab);
       }
 
-      const nextIdle = extraAdded > 0 ? 0 : idleRounds + 1;
-      if (nextIdle >= 3) {
-        state.isRunning = false;
-        state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
-        broadcastState();
-        enrichLinkedPages(targetTab);
-        return;
+      let nextIdle = idleRounds;
+      if (navRes.isFeed) {
+        if (navRes.reachedEnd && extraAdded === 0) {
+          state.isRunning = false;
+          state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
+          broadcastState();
+          enrichLinkedPages(targetTab);
+          return;
+        }
+        nextIdle = extraAdded > 0 || navRes.grew ? 0 : idleRounds + 1;
+        if (nextIdle >= 3) {
+          state.isRunning = false;
+          state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
+          broadcastState();
+          enrichLinkedPages(targetTab);
+          return;
+        }
+      } else if (navRes.canScrollMore && scrollRounds < 10) {
+        // Keep scrolling down to reach pagination / bottom before counting idle rounds
+        nextIdle = 0;
+      } else {
+        nextIdle = extraAdded > 0 ? 0 : idleRounds + 1;
+        if (nextIdle >= 2) {
+          state.isRunning = false;
+          state.statusText = `Finished. Collected ${targetTab.leads.length} leads in ${targetTab.name} across ${state.pageCount} page(s).`;
+          broadcastState();
+          enrichLinkedPages(targetTab);
+          return;
+        }
       }
 
       const stepDelayMs = randomDelayMs(
@@ -1119,35 +1343,34 @@ async function runScrapeStep(idleRounds = 0) {
         state.settings.scrapeDelayMaxSec
       );
       const stillActive = await cancellableSleep(
-        Math.min(stepDelayMs, 3500),
+        navRes.isFeed ? Math.min(stepDelayMs, 2600) : 900,
         true,
         false
       );
-      if (stillActive && state.isRunning && !state.shouldStop) {
-        runScrapeStep(nextIdle);
+      if (stillActive && state.isRunning && !state.shouldStop && runToken === state.scrapeRunToken) {
+        runScrapeStep(nextIdle, runToken, scrollRounds + 1);
       }
       return;
     }
 
-    if (navRes?.action === "clicked_next") {
+    if (navRes?.action === "navigating" || navRes?.action === "clicked_next") {
       state.pageCount += 1;
-      state.statusText = `Loading page ${state.pageCount}...`;
+      state.statusText = `Switching to page ${state.pageCount}...`;
       broadcastState();
+
+      await waitForNextPageTransition(state.tabId, navRes, beforePageLeadCount);
+      if (!state.isRunning || state.shouldStop || runToken !== state.scrapeRunToken) {
+        return;
+      }
+
       const stepDelayMs = randomDelayMs(
         state.settings.scrapeDelayMinSec,
         state.settings.scrapeDelayMaxSec
       );
       const stillActive = await cancellableSleep(stepDelayMs, true, false);
-      if (stillActive && state.isRunning && !state.shouldStop) {
-        runScrapeStep(0);
+      if (stillActive && state.isRunning && !state.shouldStop && runToken === state.scrapeRunToken) {
+        runScrapeStep(0, runToken, 0);
       }
-      return;
-    }
-
-    if (navRes?.action === "navigating") {
-      state.pageCount += 1;
-      state.statusText = `Switching to page ${state.pageCount}...`;
-      broadcastState();
       return;
     }
 
@@ -1158,6 +1381,7 @@ async function runScrapeStep(idleRounds = 0) {
     broadcastState();
     enrichLinkedPages(targetTab);
   } catch (err) {
+    if (runToken !== state.scrapeRunToken) return;
     state.isRunning = false;
     state.errorText =
       err?.message ||
@@ -1166,31 +1390,6 @@ async function runScrapeStep(idleRounds = 0) {
     broadcastState();
   }
 }
-
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (
-    state.isRunning &&
-    !state.batchActive &&
-    !state.shouldStop &&
-    !state.isPaused &&
-    !state.verificationRequired &&
-    tabId === state.tabId &&
-    changeInfo.status === "complete"
-  ) {
-    setTimeout(() => {
-      if (
-        state.isRunning &&
-        !state.batchActive &&
-        !state.shouldStop &&
-        !state.isPaused &&
-        !state.verificationRequired &&
-        state.tabId === tabId
-      ) {
-        runScrapeStep(0);
-      }
-    }, 1200);
-  }
-});
 
 async function executeOneBatchStep(jobState) {
   const { targetTab, browserTabId } = jobState;
@@ -1209,16 +1408,7 @@ async function executeOneBatchStep(jobState) {
     await waitWhilePausedOrVerifying(browserTabId, targetTab.name);
     if (state.shouldStop) return;
 
-    const attached = await ensureContentScript(browserTabId);
-    if (!attached.ok) {
-      jobState.idleRounds += 1;
-      if (jobState.idleRounds >= 2) jobState.done = true;
-      state.statusText = `${targetTab.name}: ${attached.error}`;
-      broadcastState();
-      return;
-    }
-
-    let extractRes = await chrome.tabs.sendMessage(browserTabId, {
+    let extractRes = await sendMessageWithNavRetry(browserTabId, {
       type: "EXTRACT_PAGE",
       autoDismissPopups: state.settings.autoDismissPopups,
     });
@@ -1231,7 +1421,7 @@ async function executeOneBatchStep(jobState) {
       for (let retry = 0; retry < 3; retry++) {
         await cancellableSleep(1200, true, false);
         if (state.shouldStop) return;
-        extractRes = await chrome.tabs.sendMessage(browserTabId, {
+        extractRes = await sendMessageWithNavRetry(browserTabId, {
           type: "EXTRACT_PAGE",
           autoDismissPopups: state.settings.autoDismissPopups,
         });
@@ -1241,13 +1431,15 @@ async function executeOneBatchStep(jobState) {
       }
     }
 
+    let pageLeadCount = extractRes?.leads?.length || 0;
     if (extractRes?.blocked) {
       const resumed = await triggerVerificationWait(browserTabId, targetTab.name);
       if (!resumed || state.shouldStop) return;
-      const retryRes = await chrome.tabs.sendMessage(browserTabId, {
+      const retryRes = await sendMessageWithNavRetry(browserTabId, {
         type: "EXTRACT_PAGE",
         autoDismissPopups: state.settings.autoDismissPopups,
       });
+      pageLeadCount = retryRes?.leads?.length || 0;
       mergeLeadsIntoTab(retryRes?.leads || [], targetTab);
     } else {
       mergeLeadsIntoTab(extractRes?.leads || [], targetTab);
@@ -1259,39 +1451,61 @@ async function executeOneBatchStep(jobState) {
     if (
       state.shouldStop ||
       targetTab.leads.length >= MAX_LEADS ||
-      jobState.stepsDone + 1 >= jobState.maxSteps
+      jobState.pageCount >= jobState.maxSteps
     ) {
       jobState.done = true;
       return;
     }
 
-    // Advance to next scroll / next page so it's ready for the next turn
-    const navRes = await chrome.tabs.sendMessage(browserTabId, {
+    // Advance to next page (scrolling down first if needed on tall non-feed pages)
+    let navRes = await sendMessageWithNavRetry(browserTabId, {
       type: "SCROLL_OR_NEXT",
       autoDismissPopups: state.settings.autoDismissPopups,
     });
+
+    for (
+      let scrollAttempt = 0;
+      scrollAttempt < 3 &&
+      navRes?.action === "scrolled" &&
+      !navRes.isFeed &&
+      navRes.canScrollMore &&
+      !state.shouldStop;
+      scrollAttempt++
+    ) {
+      mergeLeadsIntoTab(navRes.leads || [], targetTab);
+      await cancellableSleep(700, true, false);
+      if (state.shouldStop) return;
+      navRes = await sendMessageWithNavRetry(browserTabId, {
+        type: "SCROLL_OR_NEXT",
+        autoDismissPopups: state.settings.autoDismissPopups,
+      });
+    }
 
     if (navRes?.action === "blocked") {
       const resumed = await triggerVerificationWait(browserTabId, targetTab.name);
       if (!resumed || state.shouldStop) return;
     } else if (navRes?.action === "scrolled") {
       const extraAdded = mergeLeadsIntoTab(navRes.leads || [], targetTab);
-      if (extraAdded > 0) {
+      if (navRes.isFeed && navRes.reachedEnd && extraAdded === 0) {
+        jobState.done = true;
+      } else if (extraAdded > 0 || (navRes.isFeed && navRes.grew)) {
         jobState.idleRounds = 0;
+        if (navRes.isFeed && extraAdded > 0) jobState.pageCount += 1;
       } else {
         jobState.idleRounds += 1;
         if (jobState.idleRounds >= 2) {
           jobState.done = true;
         }
       }
+    } else if (
+      navRes?.action === "clicked_next" ||
+      navRes?.action === "navigating"
+    ) {
       jobState.pageCount += 1;
-    } else if (navRes?.action === "clicked_next") {
-      jobState.pageCount += 1;
-      await cancellableSleep(1600, true, false);
-    } else if (navRes?.action === "navigating") {
-      jobState.pageCount += 1;
-      await waitForTabLoadComplete(browserTabId, 16000);
-      await cancellableSleep(1200, true, false);
+      state.pageCount = jobState.pageCount;
+      state.statusText = `${targetTab.name} · Loading page ${jobState.pageCount}...`;
+      broadcastState();
+      await waitForNextPageTransition(browserTabId, navRes, pageLeadCount);
     } else {
       jobState.done = true;
     }
@@ -1334,7 +1548,10 @@ async function runBatchSearchAndScrape(jobs, preferredWindowId = null) {
   state.errorText = "";
   state.skippedBlocked = 0;
 
-  const maxPages = Math.max(1, Number(state.settings.maxPagesPerQuery) || 3);
+  const maxPages =
+    state.settings.multiPage === false
+      ? 1
+      : Math.max(2, Number(state.settings.maxPagesPerQuery) || 3);
   const jobStates = [];
   const touchedTabs = new Map();
 
@@ -2498,9 +2715,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ? "Checking verification resolution..."
         : "Resuming scraping...";
       broadcastState();
-      if (state.isRunning && !state.batchActive && !state.verificationRequired) {
-        runScrapeStep(0);
-      }
     }
     sendResponse({ ok: true });
     return;
@@ -2694,6 +2908,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      if (typeof msg.multiPage === "boolean") {
+        state.settings.multiPage = msg.multiPage;
+      }
+      if (Number.isFinite(Number(msg.maxPagesPerQuery)) && Number(msg.maxPagesPerQuery) >= 1) {
+        state.settings.maxPagesPerQuery = Math.min(50, Number(msg.maxPagesPerQuery));
+      }
+
       state.pinnedWindowId =
         active.windowId || targetWindowId || senderWinId || null;
       state.isRunning = true;
@@ -2704,12 +2925,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       state.isEnriching = false;
       state.tabId = active.id;
       state.pageCount = 1;
+      state.scrapeRunToken += 1;
+      const myRunToken = state.scrapeRunToken;
       state.enrichedKeys = new Set();
       state.skippedBlocked = 0;
       state.errorText = "";
       state.statusText = `Scanning page into ${targetTab.name}...`;
       broadcastState();
-      runScrapeStep(0);
+      runScrapeStep(0, myRunToken, 0);
       sendResponse({ ok: true });
     });
     return true;
@@ -2738,6 +2961,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (jobs.length === 0) {
         sendResponse({ ok: false, error: "No queries selected." });
         return;
+      }
+      if (typeof msg.multiPage === "boolean") {
+        state.settings.multiPage = msg.multiPage;
+      }
+      if (Number.isFinite(Number(msg.maxPagesPerQuery)) && Number(msg.maxPagesPerQuery) >= 1) {
+        state.settings.maxPagesPerQuery = Math.min(50, Number(msg.maxPagesPerQuery));
       }
       runBatchSearchAndScrape(jobs, msg.windowId || senderWinId);
       sendResponse({ ok: true, count: jobs.length });
@@ -2805,12 +3034,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.isRunning = true;
         state.shouldStop = false;
         state.pageCount = 1;
+        state.scrapeRunToken += 1;
+        const myRunToken = state.scrapeRunToken;
         state.enrichedKeys = new Set();
         state.skippedBlocked = 0;
         state.errorText = "";
         state.statusText = `Scraping search results into ${targetTab.name}...`;
         broadcastState();
-        runScrapeStep(0);
+        runScrapeStep(0, myRunToken, 0);
       }
     });
     return true;
@@ -2873,11 +3104,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     ensureStorageLoaded().then(() => {
       if (typeof msg.scanLinkedPages === "boolean") {
         state.scanLinkedPages = msg.scanLinkedPages;
-        chrome.storage.local.set({ scanLinkedPages: msg.scanLinkedPages });
+        chrome.storage.local.set({ scanLinkedPages: msg.scanLinkedPages }, () => {
+          void chrome.runtime.lastError;
+        });
       }
       if (typeof msg.outflowUrl === "string") {
         state.outflowUrl = msg.outflowUrl.trim() || DEFAULT_OUTFLOW_URL;
-        chrome.storage.local.set({ outflowUrl: state.outflowUrl });
+        chrome.storage.local.set({ outflowUrl: state.outflowUrl }, () => {
+          void chrome.runtime.lastError;
+        });
       }
       if (msg.settings && typeof msg.settings === "object") {
         state.settings = { ...state.settings, ...msg.settings };
